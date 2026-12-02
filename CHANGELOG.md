@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.12.1 - 2026-12-02
+
+### Fixed
+
+- Squash-only repos can set squash-only: true so pull requests are checked by their title alone.
+
 ## 2.12.0 - 2026-11-26
 
 ### New

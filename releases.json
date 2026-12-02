@@ -4,6 +4,31 @@
   "repository": "n8watkins/release-kit",
   "releases": [
     {
+      "version": "2.12.1",
+      "tag": "v2.12.1",
+      "date": "2026-12-02",
+      "time": "2026-12-02T08:06:39Z",
+      "url": "https://github.com/n8watkins/release-kit/releases/tag/v2.12.1",
+      "previous": "v2.12.0",
+      "summary": null,
+      "breaking": false,
+      "notes": [
+        {
+          "section": "fixed",
+          "type": "fix",
+          "scope": null,
+          "text": "Squash-only repos can set squash-only: true so pull requests are checked by their title alone.",
+          "breaking": false,
+          "pr": null,
+          "prUrl": null,
+          "commit": "fb2202c37ac79518f3d2ef0b830ce4d2804e00f8",
+          "commitUrl": "https://github.com/n8watkins/release-kit/commit/fb2202c37ac79518f3d2ef0b830ce4d2804e00f8"
+        }
+      ],
+      "source": "release",
+      "unattributed": 0
+    },
+    {
       "version": "2.12.0",
       "tag": "v2.12.0",
       "date": "2026-11-26",
