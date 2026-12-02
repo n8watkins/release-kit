@@ -17,3 +17,7 @@ permissions:
 jobs:
   check:
     uses: KIT_REPO/.github/workflows/commits.yml@KIT_REF
+    # Uncomment when the repo allows only squash merges: a pull request is then
+    # checked by its title, not by the commits inside it (a squash merge drops them).
+    # with:
+    #   squash-only: true

@@ -15,6 +15,16 @@ on:
   # The release train runs it on its release commit (see release-train.yml).
   workflow_dispatch:
   workflow_call:
+    inputs:
+      squash-only:
+        description: "The repo allows only squash merges: on pull requests, check the title, not the commits inside it"
+        type: boolean
+        default: false
+
+# Set to true (or pass squash-only: true when calling this workflow) in a repo
+# that allows only squash merges: a pull request is then checked by its title.
+env:
+  SQUASH_ONLY: ${{ inputs.squash-only || false }}
 
 permissions:
   contents: read
@@ -69,7 +79,15 @@ jobs:
           BEFORE: ${{ github.event.before }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT: ${{ github.event_name }}
         run: |
+          # A squash merge discards a pull request's own commit messages and
+          # commits its title, which is checked above: in a repo that squash
+          # merges only, those commits never reach main. Pushes are always checked.
+          if [ "$EVENT" = pull_request ] && [ "$SQUASH_ONLY" = true ]; then
+            echo "This repo squash-merges, so the pull request title (checked above) is what reaches main: its own commits are not checked."
+            exit 0
+          fi
           from="${BASE:-$BEFORE}"
           # A new branch or a force push has no usable "before": check the last
           # commit only (or the only commit, in a brand new repo).
