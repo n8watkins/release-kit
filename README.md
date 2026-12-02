@@ -55,7 +55,7 @@ The full answer, with a side-by-side table, is in [docs/UPGRADES.md](docs/UPGRAD
 
 ### What it does differently
 
-- **Commit messages are enforced, not trusted.** A `commit-msg` hook rejects a bad message as it is written, CI checks every pushed commit (including ones that skipped the hook), and pull request titles are checked because a squash merge commits them.
+- **Commit messages are enforced, not trusted.** A `commit-msg` hook rejects a bad message as it is written, CI checks every pushed commit (including ones that skipped the hook), and pull request titles are checked because a squash merge commits them (a repo that allows only squash merges can set `squash-only: true` on the workflow, and a pull request is then checked on its title alone, since its own commits never reach main).
   The other tools read whatever history they find; matching this means wiring commitlint and a hook manager yourself.
 - **Agents get the rules.** apply writes and maintains a short block in `AGENTS.md` (and `CLAUDE.md`) with the commit and release rules, in words a coding agent follows, so the commits an agent writes pass the check.
 - **Notes for users.** `feat`, `fix`, `perf` and `security` subjects become plain "New, Fixed, Faster, Safer" notes, a `Release-note:` line rewords a technical subject, and chores, docs and bot commits stay out.

@@ -190,6 +190,22 @@ test('pull request titles are checked, on edit too, and bot pull requests are ex
   assert.match(commits, /- name: Check the new commits\n {8}if: \$\{\{ !cancelled\(\) \}\}/)
 })
 
+test('a squash-only repo skips the per-commit check on pull requests, and everything else keeps it', () => {
+  const file = 'template/.github/workflows/commits.yml'
+  const text = read(file)
+  // The switch is a boolean input, default off, that also feeds one env line a vendored copy can flip.
+  assert.match(text, /^ {2}workflow_call:\n {4}inputs:\n {6}squash-only:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/m)
+  assert.match(text, /^env:\n {2}SQUASH_ONLY: \$\{\{ inputs\.squash-only \|\| false \}\}$/m)
+  assert.doesNotMatch(text, /gh api|GH_TOKEN/, 'no lookup, the repo declares it')
+  const script = stepScript(file, 'Check the new commits')
+  assert.match(script, /if \[ "\$EVENT" = pull_request \] && \[ "\$SQUASH_ONLY" = true \]; then/)
+  // The skip comes before the range check, which still runs for pushes.
+  assert.ok(script.indexOf('exit 0') < script.indexOf('commit-msg.mjs" --range'))
+  assert.equal([...script.matchAll(/exit 0/g)].length, 1)
+  // The caller shows the option, commented.
+  assert.match(read('reusable/commits.yml'), /^ {4}# with:\n {4}#   squash-only: true$/m)
+})
+
 test('the example ci.yml has one required check, which fails on a failed or cancelled job and passes skipped ones', () => {
   const example = read('docs/examples/ci.yml')
   assert.match(example, /uses: n8watkins\/release-kit\/\.github\/workflows\/changes\.yml@/)
