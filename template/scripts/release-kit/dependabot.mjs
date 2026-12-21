@@ -11,7 +11,7 @@
 /**
  * Packages whose major updates the kit's dependabot.yml ignores in every
  * adopter, until the owner says otherwise. To start proposing a package's
- * majors again, remove its line here (then run the rollout).
+ * majors again, remove its line here, release, and rerun apply.
  *
  * typescript: every released typescript-eslint (8.74.0, and the canary
  * 8.74.1-alpha.4) peer-requires typescript >=4.8.4 <6.1.0, and lint stops with

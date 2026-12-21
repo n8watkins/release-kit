@@ -33,7 +33,7 @@ test('apply --check exits 1 and lists a file apply would add, change or remove, 
   const repo = applied('check-drift')
   rmSync(join(repo, '.github/workflows/security.yml'))
   const autoMerge = join(repo, '.github/workflows/auto-merge.yml')
-  writeFileSync(autoMerge, readFileSync(autoMerge, 'utf8').replace('dependabot[bot],', ''))
+  writeFileSync(autoMerge, readFileSync(autoMerge, 'utf8').replace('statuses: read', 'statuses: none'))
   // A leftover copy of the scripts, which package mode runs from node_modules instead.
   mkdirSync(join(repo, 'scripts/release-kit'), { recursive: true })
   writeFileSync(join(repo, 'scripts/release-kit/release.mjs'), '// old copy\n')

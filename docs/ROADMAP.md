@@ -15,9 +15,9 @@ Difficulty is for one developer working with an agent, including tests and docs:
 | [5. pnpm, yarn and bun](#5-pnpm-yarn-and-bun) | M | No |
 | [6. Monorepos](#6-monorepos) | L | No |
 | [7. Per-repo settings: public and private repos](#7-per-repo-settings-public-and-private-repos) | Done in v2.4.0 | No |
-| [8. The rollout bot](#8-the-rollout-bot) | Done, next release | Done: GitHub App, environment |
+| [8. The rollout bot](#8-the-rollout-bot) | Retired in v3.0.0 | Yes: remove the App and its key |
 | [9. Stale-file detection without the App](#9-stale-file-detection-without-the-app) | Done, next release (v2.6.0) | No |
-| [10. A rollout bot for outside users](#10-a-rollout-bot-for-outside-users) | M, for v3 | No; each adopter sets up their own App |
+| [10. A rollout bot for outside users](#10-a-rollout-bot-for-outside-users) | Dropped | No |
 | [Owner steps for what is already built](#owner-steps-for-what-is-already-built) | - | Yes |
 
 ## 1. Publish release-kit to npm with provenance
@@ -96,7 +96,7 @@ A build provenance attestation proves the file came from that repo's Release wor
 - `.release.json` `"train": { "mode": "pr" }` makes the train open or update one pull request from `release/next` instead of tagging: the bumped version files and the new CHANGELOG.md section, with the notes as the description.
 - Editing the CHANGELOG.md section in the PR is how a person rewords the notes; the tag carries the merged text, as releases already do.
 - Merging it (title `chore(release): vX.Y.Z`) triggers a small `tag-on-merge` job that tags the merge commit and starts the Release workflow.
-- The PR is opened with the rollout bot's App token (item 8) or a deploy key, because a PR opened with `GITHUB_TOKEN` runs no CI.
+- The PR is opened with a deploy key, because a PR opened with `GITHUB_TOKEN` runs no CI.
 - The existing direct mode stays the default.
 
 **Owner steps.** None beyond item 8's App, if the repo wants CI on the release PR.
@@ -147,45 +147,17 @@ A private repo should skip work that costs minutes without protecting anything.
 
 ## 8. The rollout bot
 
-**Done**, as designed below, for the next release: `adopters.json`, `.github/workflows/rollout.yml` (with `rollout-wave.yml` for each wave), `scripts/rollout.mjs` and `apply --json`; the README has [how it works](../README.md#the-rollout-bot).
-Where the build differs from the design:
-
-- apply runs from the kit checked out at the tag (`node kit/apply.mjs`), not through `npx release-kit@<tag>`: the same code, without npm fetching a git dependency, which npm 12 refuses without `--allow-git`.
-- Each wave is one job per repo in the `rollout` environment.
-  Until v2.8.0 the environment required the owner's approval for each wave (three clicks for a full rollout).
-  Since then a patch or minor release gates itself: the public and private waves wait for the canary's update pull request to pass its checks and merge, a failure opens a `release-kit: rollout` issue, and only a major release waits for a click in `rollout-major` before each wave.
-- A later wave waits for every repo in the earlier waves, not only the canary: a red public repo also holds back the private one.
-- `adopters.json` also lists each repo's visibility, a `note` for the pull request, and the repos the App isn't installed on, with `"enabled": false` and the reason.
-- apply writes the bot's login (`release-kit-bot-n8watkins[bot]`) into the `bots` input of the `auto-merge.yml` it writes, so the bot's update pull requests merge like Dependabot's.
-- apply no longer counts a repo's own workflow that mentions release-kit as the kit's (it replaced Scribe's `release.yml`); the bot depends on that, so roll out a release that has the fix, not v2.5.2 or older.
-- Not yet: apply still writes the Dependabot entries for the kit.
-  The design drops them "once the bot is live"; that waits until a real rollout has reached every adopter, and until the repos the App isn't installed on are covered, since Dependabot is their only source of kit updates.
-
-**Why.** Dependabot can bump a version but cannot add a file, so every kit release that adds or changes what apply writes needs a manual `npx release-kit apply .` in each of the 8 adopters.
-v2.1.0's `security.yml` reached none of them that way.
-
-**Design.**
-
-- A GitHub App, "release-kit bot", owned by the owner's account and installed only on the adopter repos.
-- `adopters.json` in release-kit lists each repo with its default branch, its merge policy (auto-merge, merge when green, or a person), and its wave (canary, public, private).
-- `.github/workflows/rollout.yml` in release-kit runs on `release: published` and on demand.
-  It has a matrix over the adopters; each job runs in the protected `rollout` environment, mints a token scoped to that one repo with `actions/create-github-app-token` (pinned by SHA), checks the repo out, runs `npx release-kit@<tag> apply .` (or the git spec until item 1), runs `npm install --package-lock-only`, and opens or updates one pull request from the branch `release-kit/update` whose description is the release notes plus apply's report.
-- apply gains `--json`, so the bot can say exactly what changed and the PR description lists added, changed and removed files.
-- Waves run in order: the canary repo first, then the public repos, then the private one, and a red canary stops the rollout.
-- PRs opened with an App token run CI normally, unlike PRs opened with `GITHUB_TOKEN`, and the auto-merge policy already accepts the bot's `release-kit/` branch (pass its login in the `bots` input).
-- Once the bot is live, apply stops writing the npm and github-actions Dependabot entries for the kit, so there is one source of kit PRs, not two.
-
-**Owner steps.** Done 2026-11-02: the App (ID 5590953) is installed on the eight adopters, and the `rollout` environment holds its ID and key.
-What stays with the owner: approving each rollout's waves, and installing the App on another adopter before setting it to `"enabled": true` in `adopters.json`.
-The setup steps, and the steps for adding an adopter, are in [UPGRADES.md](UPGRADES.md#setting-up-the-app).
+**Retired in v3.0.0** (built in v2.6.0): a GitHub App that ran apply in each adopter on a kit release and opened a pull request there, in waves behind a canary.
+It needed about 1,000 lines of workflows and scripts, an App key and two environments to deliver what Dependabot already delivers, it covered 8 of 26 repos, and one red check on the canary held every other repo back (issue #95).
+Dependabot moves the version; a person runs apply when a release changes files ([UPGRADES.md](UPGRADES.md)).
 
 ## 9. Stale-file detection without the App
 
-**Done**, as designed below, for the next release (v2.6.0): `apply --check`, the warning in `release-kit check` and step 5 of `release-kit verify`; [UPGRADES.md](UPGRADES.md#without-the-app) has how it works.
+**Done**, as designed below, for the next release (v2.6.0): `apply --check`, the warning in `release-kit check` and step 5 of `release-kit verify`; [UPGRADES.md](UPGRADES.md#how-an-update-reaches-a-repo) has how it works.
 Where the build differs from the design: a dry run also counts a hook whose executable bit a real run would restore.
 
 **Why.** Without the App, a kit release that adds or changes a file reaches a repo only when someone runs `npx release-kit apply .`.
-Dependabot's update moves the version, `release:check` then says "up to date", and the new file never arrives unless someone reads the release notes ([UPGRADES.md](UPGRADES.md#without-the-app), step 4).
+Dependabot's update moves the version, `release:check` then says "up to date", and the new file never arrives unless someone reads the release notes ([UPGRADES.md](UPGRADES.md#how-an-update-reaches-a-repo), step 4).
 The kit already knows exactly what apply would write at the installed version, so it can say when the repo differs.
 
 **Design.**
@@ -198,27 +170,12 @@ The kit already knows exactly what apply would write at the installed version, s
 - The kit lane's `release-kit verify` runs it too, so an adopter's pull request that bumps the kit pin without running apply shows it in CI.
   A warning, not a failure: a Dependabot kit update must not wait forever for a person, and a failing check would also stop the merge-when-green fallback, which waits for every check.
   `apply --check` stays available as a hard gate for a repo that wants one.
-- The rollout bot's pull request is apply's output, so it is clean by construction.
 
 **Owner steps.** None.
 
 ## 10. A rollout bot for outside users
 
-**Targeted for v3**, with the npm publish (item 1), after v2.6.0.
-
-**Why.** The rollout bot (item 8) runs only inside release-kit, from its `adopters.json`, with an App installed on the owner's account.
-Anyone else using the kit gets Dependabot plus apply, and a copy of `rollout.yml` doesn't help them: the pull requests it opens wouldn't merge on their own, because apply writes `release-kit-bot-n8watkins[bot]` into every `auto-merge.yml` as the only bot besides Dependabot ([UPGRADES.md](UPGRADES.md#who-it-is-for)).
-
-**Design.**
-
-- The rollout workflow becomes reusable: an adopter calls it from a repo of their own (for example `<owner>/release-kit-rollout`) with their own `adopters.json`, their own App's ID and key in their own `rollout` environment, and the kit version to roll out.
-  The waves, the approvals and the pull request stay as they are today.
-- The auto-merge policy trusts a configured bot identity: `.release.json` `"rolloutBot": "<app-slug>[bot]"`, which apply writes into the `bots` input of `auto-merge.yml` instead of `release-kit-bot-n8watkins[bot]`, and keeps on every rerun.
-  The default stays the owner's bot, so nothing changes for the current adopters.
-- apply runs from the registry package at the tag (item 1), so the reusable workflow doesn't need to check out release-kit at a git tag.
-- A documented setup in UPGRADES.md: create the App with the same four permissions, install it on your repos, create the environment, write `adopters.json`, set `rolloutBot` in each repo, and do a dry run.
-
-**Owner steps.** None for the owner; each outside adopter creates and installs their own App.
+**Dropped in v3.0.0** with item 8.
 
 ## Owner steps for what is already built
 
@@ -278,4 +235,4 @@ Rulesets are available on GitHub Free for public repos.
 
 ### After the next kit release
 
-Re-run `npx release-kit apply .` in each adopter (or let the rollout bot do it, item 8): it adds `security.yml`, the `.npmrc` line for npm 12, the grouped Dependabot config and the pull request title check, and then add `auto-merge.yml` and the CI lanes from the examples where wanted.
+Re-run `npx release-kit apply .` in each adopter: it adds `security.yml`, the `.npmrc` line for npm 12, the grouped Dependabot config and the pull request title check, and then add `auto-merge.yml` and the CI lanes from the examples where wanted.

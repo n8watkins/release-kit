@@ -13,7 +13,7 @@ The kit's reusable `auto-merge.yml` merges them on their own, within a strict po
   The pull request gets the label `needs-review: 0.x minor` (created in the repo the first time) and one comment listing each such dependency with its old and new version; review it and merge it by hand.
   A grouped pull request with even one 0.x minor in it waits as a whole, so a weekly `npm-minor-patch` group with one stays open until you merge it.
   If Dependabot later rebases the pull request into one that may merge on its own, the label is taken off again.
-- **Who counts as an update bot:** `dependabot[bot]`, plus any author listed in the `bots` input, whose pull requests must also come from a `release-kit/` branch; the `auto-merge.yml` apply writes lists the rollout bot, `release-kit-bot-n8watkins[bot]`.
+- **Who counts as an update bot:** `dependabot[bot]`, plus any author listed in the `bots` input, whose pull requests must also come from a `release-kit/` branch (apply writes no `bots` input, so only Dependabot counts).
 - **How the kind is read:** the release-kit pin in `package.json` on both sides of the pull request, and the `update-type` of each dependency in Dependabot's `updated-dependencies` metadata in its commit messages.
   Each dependency's old and new version come from the "from A to B" lines below, with the metadata's `dependency-version` as the new version when there is no such line.
   This is the same metadata `dependabot/fetch-metadata` reads (its `update-type`, `previous-version` and `new-version` outputs), read here for every dependency in a group, and on `workflow_run` too, where that action has no pull request to read.
@@ -33,13 +33,13 @@ The kit's reusable `auto-merge.yml` merges them on their own, within a strict po
 Green CI is not the only gate for an update that merges with nobody looking: a Dependabot minor update merges on its own only once its pull request has been open `minorWaitDays` days (default 3).
 The wait gives a bad release time to be found, reported and pulled before it reaches the repo, on top of Dependabot's own 3-day cooldown on how old a release must be.
 A patch update merges on green (`patchWaitDays`, default 0).
-A Dependabot update of release-kit itself waits the minor wait even as a patch, so it can't outrun the kit's own rollout, which soaks on the canary repo before the other waves (see [UPGRADES.md](UPGRADES.md#with-the-app)); the rollout bot's own pull requests don't wait here.
+A Dependabot update of release-kit itself waits the minor wait even as a patch, so a bad kit release can be pulled before it lands in every repo.
 A waiting pull request gets the label `auto-merge: waiting` and one comment saying when it may merge; if GitHub's auto-merge was already on for it (from an earlier kit version), it is switched off.
 
 The workflow runs on events, so nothing would look at the pull request again once its checks have finished.
 The `auto-merge.yml` apply writes therefore also runs once a day (`schedule`, 07:37 UTC) and on "Run workflow": it looks at every open update pull request and merges, or turns on auto-merge for, each one that has waited long enough, exactly as the `pull_request` or merge-when-green path would.
 So a minor update merges within a day after its wait ends; merge it by hand to skip the wait.
-An `auto-merge.yml` from before this has no schedule: `release-kit check` lists it among the files apply would change, and a rerun of `npx release-kit apply .` (or the next rollout pull request) brings it.
+An `auto-merge.yml` from before this has no schedule: `release-kit check` lists it among the files apply would change, and a rerun of `npx release-kit apply .` brings it.
 Until then a waiting pull request merges only when one of its workflows finishes again, for example after Dependabot rebases it.
 
 The wait counts from when the pull request was opened.

@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/n8watkins/release-kit/main/schema/adopters.v2.json",
+  "title": "release-kit adopters.json, schema version 2",
+  "description": "The public repos that use the kit: a list for people. Nothing runs from it since the rollout bot was retired (v3.0.0); each repo gets its updates from Dependabot.",
+  "type": "object",
+  "required": [
+    "adopters"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "adopters": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "repo",
+          "branch",
+          "visibility",
+          "level"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "pattern": "^[\\w.-]+/[\\w.-]+$"
+          },
+          "branch": {
+            "description": "The default branch.",
+            "type": "string",
+            "pattern": "^[\\w.][\\w./-]*$"
+          },
+          "visibility": {
+            "enum": [
+              "public",
+              "private"
+            ]
+          },
+          "level": {
+            "description": "The level the repo runs now (.release.json \"level\"; \"release\" when it says nothing).",
+            "enum": [
+              "release",
+              "light"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "former": {
+      "description": "Repos that used the kit and no longer count, with why.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "repo",
+          "reason"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "pattern": "^[\\w.-]+/[\\w.-]+$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -39,7 +39,7 @@ With zizmor 1.31.1 this leaves no findings in the callers package and reusable m
 
 - The kit's release tags are protected by a ruleset on n8watkins/release-kit: a `vX.Y.Z` tag is never moved or deleted, so `@v2.5.2` names one commit for good.
 - The called workflows fetch the kit's scripts at the same commit as the workflow file (`job.workflow_sha`), so the tag decides everything that runs.
-- Dependabot and the rollout bot move the pin to each new release, which they do by tag.
+- Dependabot moves the pin to each new release, which it does by tag.
 
 A repo that wants SHA pins anyway can run `npx release-kit apply . --kit-ref <commit SHA>`; apply then writes the SHA with the version as a comment, and zizmor needs no `unpinned-uses` policy.
 

@@ -29,13 +29,6 @@ The rules and the reasoning behind them are in [STANDARD.md](STANDARD.md).
 
 It is a poor fit today for monorepos with several independently versioned packages, for projects that need to publish to npm or another registry as part of the release, and for repos without a `package.json` (see [Limits](#limits)).
 
-## Do I need the GitHub App?
-
-No.
-The kit is a package each repo installs; the GitHub App only powers the optional [rollout bot](#the-rollout-bot), which serves the maintainer's own repos.
-Without it, Dependabot opens one pull request per kit release that moves the version, and when a release adds or changes files you run `npx release-kit apply .` in the repo.
-The full answer, with a side-by-side table, is in [docs/UPGRADES.md](docs/UPGRADES.md).
-
 ## How it compares
 
 | | release-kit | semantic-release | release-please | changesets |
@@ -70,7 +63,7 @@ The full answer, with a side-by-side table, is in [docs/UPGRADES.md](docs/UPGRAD
 - **One version per repo:** no monorepo support.
 - **npm only:** pnpm, yarn and bun repos need a `package-lock.json` too (support is planned), and a repo without a `package.json` can't adopt it; [docs/BEYOND_NPM.md](docs/BEYOND_NPM.md) proposes a standalone CLI.
 - **No reviewable release PR or pre-release channels yet** (both planned).
-- **Upgrades that add files** reach the repos the rollout bot's GitHub App is installed on by pull request; any other repo needs a re-run of apply.
+- **Upgrades that add files** need a re-run of apply in each repo: Dependabot moves the version, and `release:check` says when files are behind.
 - **One maintainer.**
 
 The plans are in [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -125,39 +118,14 @@ Each repo installs the kit as a dev dependency pinned to a release tag, `"releas
   Major updates of `typescript` are ignored, because no released `typescript-eslint` supports TypeScript 7 yet and lint stops on it; minor and patch updates of TypeScript still arrive.
   That is a built-in default of the kit, which `.release.json` `"dependabot"` extends (`ignoreMajors`) or lifts (`allowMajors: ["typescript"]`, then rerun apply); see [docs/UPGRADES.md](docs/UPGRADES.md#major-updates-the-kit-ignores).
   No allow list blocks security updates: Dependabot opens one as soon as an alert appears, for direct and transitive dependencies alike ([docs/UPGRADES.md](docs/UPGRADES.md#everything-else-dependabot-updates)).
-- **`npm run release:check` warns** when the installed kit is behind the newest release, when the workflows pin a different version than the one installed, or when the files differ from what apply writes at the installed version ("release-kit vX.Y.Z adds or changes N files; run npx release-kit apply ."); `npx release-kit apply --check .` is the same comparison as a command that exits 1, and a kit-only pull request's `release-kit verify` shows it as a warning ([docs/UPGRADES.md](docs/UPGRADES.md#without-the-app)).
-- **New files arrive from the rollout bot.** Dependabot can change a version, not add a file, so when a kit release adds or changes a file apply writes (for example `security.yml` in v2.1.0), apply has to run in each repo.
-  The rollout bot does that: see [The rollout bot](#the-rollout-bot).
-  In a repo the bot doesn't cover, run this after the update lands:
+- **`npm run release:check` warns** when the installed kit is behind the newest release, when the workflows pin a different version than the one installed, or when the files differ from what apply writes at the installed version ("release-kit vX.Y.Z adds or changes N files; run npx release-kit apply ."); `npx release-kit apply --check .` is the same comparison as a command that exits 1, and a kit-only pull request's `release-kit verify` shows it as a warning ([docs/UPGRADES.md](docs/UPGRADES.md#how-an-update-reaches-a-repo)).
+- **New files need a run of apply.** Dependabot can change a version, not add a file, so when a kit release adds or changes a file apply writes, run this in the repo after the update lands and commit the result through a pull request:
 
   ```bash
   npx release-kit apply .
   ```
 
-### The rollout bot
-
-On every published release, `.github/workflows/rollout.yml` in release-kit runs apply in each adopter and opens one pull request per repo, `ci: update release-kit to vX.Y.Z` from the branch `release-kit/update`.
-
-- **Who gets it:** the repos in [adopters.json](adopters.json) with `"enabled": true`, each with the branch to target, its visibility, its wave and how its pull requests merge (`auto-merge`, `merge-when-green` or `person`).
-  A repo the bot's GitHub App isn't installed on stays listed with `"enabled": false` and the reason.
-- **In waves:** the canary repo first, then the public repos, then the private ones; a wave starts only when the one before it succeeded, so a red canary stops the rollout.
-- **No clicks for a patch or minor release, after a soak on the canary:** after the canary wave, a gate waits up to an hour for the canary's update pull request to pass its checks and merge, and the run ends there.
-  `.github/workflows/rollout-resume.yml` looks every hour, and once the canary has run the release for `soakHours` (at the top of `adopters.json`, default 24; 0 turns the soak off) and is healthy, it starts Rollout again for the public and private waves.
-  Healthy means the canary's branch still pins the release and every check on its head commit (the merge, or anything after it) has passed; a failed check or a pin that moved away holds the waves back and opens a `release-kit: rollout` issue.
-  A failed check on the update pull request, a pull request closed without merging, or the hour running out stops the rollout at the canary, and the later waves never start on their own: fix it, merge the canary's pull request, and run Rollout with stage `later` (the soak counts from that merge).
-  For an urgent fix, "Run workflow" with `skip_soak` starts the later waves right after the canary merges.
-- **The owner's approval for a major release:** each wave first waits for one click in the `rollout-major` environment, since a major update waits for a person to merge it anyway.
-- **Failures reach the owner:** when anything in a real rollout fails, a last job opens an issue labeled `release-kit: rollout` in release-kit (or comments on the open one), naming each failed job, which names its repo, with a link to its log.
-- **The key stays put:** the App's ID and key live in the `rollout` environment, which only `main` and `v*` tags may use; `rollout-major` holds only the required reviewer.
-- **Per repo:** a token scoped to that one repo (`actions/create-github-app-token`, pinned by SHA), apply from the kit checked out at the tag (`apply.mjs --json`), `npm install --package-lock-only --ignore-scripts` for the new pin (with `allow-git=root`, so npm 12 accepts the kit as a git dependency), and the pull request: what apply added, changed and removed, the notes it left for a person, how the pull request merges, and the release notes.
-  A repo with its own `dependabot.yml` keeps it; apply's notes in the pull request say what to add.
-  A rerun updates the same pull request.
-- **Merging:** pull requests opened with an App token run CI like any other, and the `auto-merge.yml` apply writes lists the bot (`release-kit-bot-n8watkins[bot]`) next to Dependabot, so its update merges under the same policy.
-- **By hand:** Actions, Rollout, "Run workflow" takes a tag, an optional list of repos, a dry-run switch (on by default), which shows each pull request in the run summary and pushes nothing, a stage (`auto`, or `later` for only the public and private waves once the canary has soaked) and `skip_soak`.
-  A dry run that names a disabled adopter checks it too, which shows whether the App is installed there.
-
-Whether a repo needs it, and the App's setup steps, are in [docs/UPGRADES.md](docs/UPGRADES.md).
-Its design is in [docs/ROADMAP.md](docs/ROADMAP.md#8-the-rollout-bot), along with npm publishing, signed releases, pre-releases and the other planned work.
+The details are in [docs/UPGRADES.md](docs/UPGRADES.md), and the repos that use the kit are listed in [adopters.json](adopters.json).
 
 ## What apply adds
 
@@ -172,7 +140,7 @@ Its design is in [docs/ROADMAP.md](docs/ROADMAP.md#8-the-rollout-bot), along wit
   Any other file takes `{ "path": "src/app/__init__.py", "pattern": "__version__ = \"(.*)\"" }`: a regular expression with exactly one capture group, the version, which must match the file exactly once (`^` and `$` match at each line); only the captured text changes.
   A release and the tag check stop, before changing anything, on a malformed entry, a pattern that matches nowhere or more than once, or a listed `pyproject.toml` whose `uv.lock` beside it isn't listed; apply warns about each.
   Optional keys: `releases` (`false` for no `releases.json`, `{ "feed": true }` for an Atom feed too; see [releases.json](#releasesjson)), `stable` (`true` lets a `0.y.z` repo reach 1.0.0, so a breaking change bumps major again; see [Versions before 1.0](#versions-before-10)), `node` (the Node version for the workflows, else `.nvmrc` or `.node-version`, else 22), `timeZone` for changelog dates (for example `"America/Los_Angeles"`), `branches` (the branches `npm run release` cuts releases from, default `["main", "master"]`; the Commit messages workflow checks pushes to them too), `notes` (see below), `lanes` (`docs` and `fullFor`, see [CI lanes](#ci-lanes)), `repository` (`owner/repo`, the one repo whose Release and train jobs run; apply fills it in), `protect` (`{ "checks": [...] }`, the required checks for `release-kit protect`), `visibility` (`"public"` or `"private"`; apply fills it in from gh) and the settings whose defaults depend on it: `security` (`{ "onPullRequest": false }` scans lock-file pull requests or not), `attest` (artifact attestations, once built) and `autoMerge` (`false` stops apply writing `auto-merge.yml`; an object sets the wait and the held packages: `minorWaitDays`, default 3, `patchWaitDays`, default 0, `hold` and `unhold`, see [docs/AUTO_MERGE.md](docs/AUTO_MERGE.md#settings)) and `dependabot` (the packages whose major updates the written `dependabot.yml` ignores: `ignoreMajors` adds to the kit's list, which is `typescript`, and `allowMajors` lifts an entry of it, see [docs/UPGRADES.md](docs/UPGRADES.md#major-updates-the-kit-ignores)); see [docs/PRIVATE_REPOS.md](docs/PRIVATE_REPOS.md#settings-for-private-repos).
-  [schema/release-config.v1.json](schema/release-config.v1.json) describes every key, for an editor that reads JSON Schema (`"$schema": "https://raw.githubusercontent.com/n8watkins/release-kit/main/schema/release-config.v1.json"`); [schema/adopters.v1.json](schema/adopters.v1.json) does the same for `adopters.json`.
+  [schema/release-config.v1.json](schema/release-config.v1.json) describes every key, for an editor that reads JSON Schema (`"$schema": "https://raw.githubusercontent.com/n8watkins/release-kit/main/schema/release-config.v1.json"`); [schema/adopters.v2.json](schema/adopters.v2.json) does the same for `adopters.json`.
 - In package mode, `allow-git=root` in `.npmrc`, so npm 12 installs the kit (see the npm 12 note above).
 - `package.json` scripts: `release` (an existing `release` script is left alone unless `--force`), `release:check` (composed from whichever of lint, typecheck, test and build the repo has), `prepare`.
 - `RELEASING.md`, and a short section in `AGENTS.md` / `CLAUDE.md` so agents follow the rules.
@@ -194,7 +162,7 @@ If the repo ships files, add a `release:artifacts` script that writes them into 
 | `--repository <owner/repo>` | The upstream repo, the only one whose Release and train jobs run (default: `.release.json` `repository`, else the `upstream` or `origin` remote). |
 | `--visibility <public\|private>` | Whether the repo is public or private, when gh can't tell (default: what `gh repo view` says, else `.release.json` `visibility`). A private repo gets the private defaults. |
 | `--force` | Replace a workflow with the same name that the kit didn't write. |
-| `--json` | Print the report as JSON: the files added, changed and removed, what was done, and the notes (the rollout bot reads it). |
+| `--json` | Print the report as JSON: the files added, changed and removed, what was done, and the notes. |
 | `--check` | A dry run that writes nothing: print each file apply would add, change or remove, and exit 1 when any differs, 0 when the repo is current. Files apply leaves alone (a workflow, `dependabot.yml` or hooks of the repo's own) don't count. |
 
 The choices are saved in `.release.json`, so re-running apply to upgrade keeps them.
@@ -452,7 +420,7 @@ npm test        # unit tests, end-to-end runs against throwaway repos, workflow 
 The kit has no `prepare` script on purpose: npm runs a git dependency's `prepare` in every adopting repo, and npm 12 holds install scripts back with a warning.
 
 Release kit changes with `npm run release` like any other repo.
-When a release changes what apply writes (a new workflow, a workflow input, the hook), the rollout bot opens the update in each enabled adopter once the owner approves the run; re-run `npx release-kit apply .` by hand in any other repo.
+When a release changes what apply writes (a new workflow, a workflow input, the hook), re-run `npx release-kit apply .` in each repo once Dependabot's update has landed there.
 
 ## License
 

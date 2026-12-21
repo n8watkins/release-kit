@@ -227,14 +227,14 @@ function verify() {
 
   // 5. The files match what apply writes at this version. A warning, never a
   // failure: a Dependabot kit update moves only the version, and must still
-  // merge (the merge-when-green fallback waits for every check to pass). The
-  // rollout bot's pull request, or a rerun of apply, brings the files.
+  // merge (the merge-when-green fallback waits for every check to pass). A
+  // rerun of apply brings the files.
   const drift = applyDrift()
   if (!drift.length) console.log('release-kit verify: files ok (every file apply writes is up to date)')
   for (const warning of drift) {
     console.warn(`release-kit verify: files: warning: ${warning}`)
     if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=release-kit files are behind::${warning.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`)
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### release-kit files are behind\n\n${warning}\n\nThis check passes anyway; the rollout bot's pull request, or running \`npx release-kit apply .\` and committing the result, clears it.\n`)
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### release-kit files are behind\n\n${warning}\n\nThis check passes anyway; running \`npx release-kit apply .\` and committing the result clears it.\n`)
   }
   process.exit(failed ? 1 : 0)
 }

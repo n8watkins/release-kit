@@ -39,7 +39,7 @@ Ship `release-kit` as a single binary per platform, from one codebase, and make 
 - **CI needs no wrapper:** the reusable workflows fetch the binary at the tag they are pinned to and check it, so the workflow pin decides what runs in CI, as it does today.
 - **The npm-shaped steps become settings:** `.release.json` names the version source (`package.json` stays the default) and the check and artifact commands (`"check": "cargo test"`), and the workflows run `npm ci` only when there is a `package.json`.
   Hooks are turned on by `release-kit apply` setting `core.hooksPath` itself, instead of the `prepare` script, and the commit-msg hook lets a commit through with a note when the binary isn't installed, as it does before `npm install` today; CI checks every commit anyway.
-- **Updates:** Dependabot's github-actions ecosystem moves the workflow pins in every repo, whatever its language; the wrapper's ecosystem moves the local pin where there is one; `release-kit check` and the rollout bot cover the rest, as now.
+- **Updates:** Dependabot's github-actions ecosystem moves the workflow pins in every repo, whatever its language; the wrapper's ecosystem moves the local pin where there is one; `release-kit check` covers the rest, as now.
 
 ## Recommendation
 

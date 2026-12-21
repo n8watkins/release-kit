@@ -20,9 +20,9 @@ jobs:
   auto-merge:
     # Only update pull requests, so other pull requests cost no runner time.
     if: >-
-      (github.event_name == 'pull_request' && (github.event.pull_request.user.login == 'dependabot[bot]' || startsWith(github.head_ref, 'release-kit/')))
+      (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
       || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
-          && (github.event.workflow_run.actor.login == 'dependabot[bot]' || startsWith(github.event.workflow_run.head_branch, 'release-kit/')))
+          && github.event.workflow_run.actor.login == 'dependabot[bot]')
       || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: write # merge the pull request

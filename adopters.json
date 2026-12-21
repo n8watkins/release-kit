@@ -1,193 +1,183 @@
 {
-  "$schema": "./schema/adopters.v1.json",
-  "bot": "release-kit-bot-n8watkins[bot]",
-  "soakHours": 24,
+  "$schema": "./schema/adopters.v2.json",
   "adopters": [
     {
-      "repo": "n8watkins/portfolio-rank",
+      "repo": "n8watkins/cutelyaskme",
       "branch": "main",
       "visibility": "public",
-      "wave": "canary",
-      "merge": "auto-merge",
-      "enabled": true
+      "level": "release"
     },
     {
-      "repo": "n8watkins/n8builds-web",
+      "repo": "n8watkins/demo-kit",
       "branch": "main",
       "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": true,
-      "note": "Its own dependabot.yml: apply leaves it alone and lists what to add."
+      "level": "release"
     },
     {
       "repo": "n8watkins/dev-portfolio",
       "branch": "main",
       "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": true
-    },
-    {
-      "repo": "n8watkins/open-ping",
-      "branch": "main",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "merge-when-green",
-      "enabled": true,
-      "note": "Requires checks but doesn't allow auto-merge, so the merge-when-green fallback merges once every check passes."
-    },
-    {
-      "repo": "n8watkins/scribe",
-      "branch": "main",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": true,
-      "note": "Its own dependabot.yml and its own release.yml (the Tauri build), which apply keeps."
-    },
-    {
-      "repo": "n8watkins/voicedock",
-      "branch": "master",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": true
-    },
-    {
-      "repo": "n8watkins/tl-dw",
-      "branch": "master",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": true
-    },
-    {
-      "repo": "n8watkins/n8builds-admin",
-      "branch": "main",
-      "visibility": "private",
-      "wave": "private",
-      "merge": "merge-when-green",
-      "enabled": true,
-      "note": "Private on GitHub Free: no rulesets, so merge when green merges once every check passes."
-    },
-    {
-      "repo": "n8watkins/tube-vault",
-      "branch": "review/tube-vault-v0.3.81",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": false,
-      "reason": "Needs the App installed. Targets review/tube-vault-v0.3.81, never master, which is frozen at 0.3.80."
-    },
-    {
-      "repo": "n8watkins/strollz",
-      "branch": "main",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": false,
-      "reason": "Needs the App installed."
-    },
-    {
-      "repo": "n8watkins/keysready",
-      "branch": "main",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": false,
-      "reason": "Needs the App installed."
-    },
-    {
-      "repo": "n8watkins/vibelog",
-      "branch": "master",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": false,
-      "reason": "Needs the App installed."
-    },
-    {
-      "repo": "n8watkins/pivot",
-      "branch": "main",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": false,
-      "reason": "Needs the App installed.",
-      "note": "Its own dependabot.yml: apply leaves it alone and lists what to add."
-    },
-    {
-      "repo": "n8watkins/cutelyaskme",
-      "branch": "main",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": false,
-      "reason": "Needs the App installed."
-    },
-    {
-      "repo": "n8watkins/feelium",
-      "branch": "main",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": false,
-      "reason": "Needs the App installed (joined the kit 2026-11-03)."
-    },
-    {
-      "repo": "n8watkins/fitflow7",
-      "branch": "main",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": false,
-      "reason": "Needs the App installed (joined the kit 2026-11-03)."
-    },
-    {
-      "repo": "n8watkins/pr-post",
-      "branch": "main",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": false,
-      "reason": "Needs the App installed (joined the kit 2026-11-03)."
-    },
-    {
-      "repo": "n8watkins/solara",
-      "branch": "main",
-      "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": false,
-      "reason": "Needs the App installed (joined the kit 2026-11-03). Its own dependabot.yml and zizmor config."
+      "level": "release"
     },
     {
       "repo": "n8watkins/devguard",
       "branch": "main",
       "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": false,
-      "reason": "Needs the App installed (joined the kit 2026-11-04). Its own release.yml."
+      "level": "release",
+      "note": "Its own release.yml."
+    },
+    {
+      "repo": "n8watkins/feelium",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/fitflow7",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/keysready",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/mailroom",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/n8-games",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/n8builds-admin",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/n8builds-web",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release",
+      "note": "Its own dependabot.yml: apply leaves it alone and lists what to add."
+    },
+    {
+      "repo": "n8watkins/native-kit",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/net_trailers",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/open-ping",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release",
+      "note": "Requires checks but doesn't allow auto-merge, so the merge-when-green fallback merges once every check passes."
     },
     {
       "repo": "n8watkins/pass-env",
       "branch": "main",
       "visibility": "public",
-      "wave": "public",
-      "merge": "auto-merge",
-      "enabled": false,
-      "reason": "Needs the App installed (joined the kit 2026-11-04). Its own release.yml."
+      "level": "release",
+      "note": "Its own release.yml."
+    },
+    {
+      "repo": "n8watkins/pivot",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release",
+      "note": "Its own dependabot.yml: apply leaves it alone and lists what to add."
+    },
+    {
+      "repo": "n8watkins/portfolio-rank",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/pr-post",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/scribe",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release",
+      "note": "Its own dependabot.yml and its own release.yml (the desktop build), which apply keeps."
+    },
+    {
+      "repo": "n8watkins/solara",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release",
+      "note": "Its own dependabot.yml and zizmor config."
+    },
+    {
+      "repo": "n8watkins/tend",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/tl-dw",
+      "branch": "master",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/traybay",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/tube-vault",
+      "branch": "review/tube-vault-v0.3.81",
+      "visibility": "public",
+      "level": "release",
+      "note": "Its default branch is review/tube-vault-v0.3.81; master is frozen at 0.3.80."
+    },
+    {
+      "repo": "n8watkins/voicedock",
+      "branch": "master",
+      "visibility": "public",
+      "level": "release"
+    },
+    {
+      "repo": "n8watkins/wren",
+      "branch": "main",
+      "visibility": "public",
+      "level": "release"
+    }
+  ],
+  "former": [
+    {
+      "repo": "n8watkins/strollz",
+      "reason": "Archived."
+    },
+    {
+      "repo": "n8watkins/vibelog",
+      "reason": "Archived."
     },
     {
       "repo": "n8watkins/pr-post-private",
-      "branch": "main",
-      "visibility": "private",
-      "wave": "private",
-      "merge": "person",
-      "enabled": false,
-      "reason": "Not a kit-bump adopter: no package.json, only the Direct push alarm caller."
+      "reason": "Deleted 2026-11-11."
     }
   ]
 }

@@ -28,7 +28,7 @@
 //                        skips work that costs runner minutes
 //   --force              replace workflows with the same name the kit didn't write
 //   --json               print the report as JSON (the files added, changed and
-//                        removed, what was done, and the notes), for the rollout bot
+//                        removed, what was done, and the notes)
 //   --check              a dry run that writes nothing: print each file apply would
 //                        add, change or remove, and exit 1 when any differs (0 when
 //                        the repo has what this kit version writes); with --json,
@@ -53,9 +53,6 @@ const KIT = dirname(fileURLToPath(import.meta.url))
 const kitPackage = JSON.parse(readFileSync(join(KIT, 'package.json'), 'utf8'))
 const KIT_VERSION = kitPackage.version
 const KIT_REPO = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(kitPackage.repository?.url ?? '')?.[1] ?? 'n8watkins/release-kit'
-// The rollout bot (adopters.json, .github/workflows/rollout.yml): the GitHub
-// App that opens a release-kit/update pull request in each repo on a release.
-const ROLLOUT_BOT = 'release-kit-bot-n8watkins[bot]'
 const TEMPLATE = join(KIT, 'template')
 const REUSABLE = join(KIT, 'reusable')
 const MARKER = 'release-kit'
@@ -383,8 +380,7 @@ if (reusable) done.push(`workflows call ${KIT_REPO}@${kitRef}`)
 
 // The repo's own workflows that call one of the kit's (a ci.yml calling
 // changes.yml, say) move to the same version, as Dependabot's kit update would:
-// otherwise verify flags them after every update that apply or the rollout bot
-// makes. Only the version tag changes; a pin to a commit SHA stays.
+// otherwise verify flags them after every update that apply makes. Only the version tag changes; a pin to a commit SHA stays.
 if (reusable && /^v\d+\.\d+\.\d+$/.test(kitRef) && exists('.github/workflows')) {
   const pin = new RegExp(`(${KIT_REPO.replace(/[.]/g, '\\.')}/\\.github/workflows/[\\w.-]+\\.ya?ml)@v\\d+\\.\\d+\\.\\d+\\b`, 'g')
   for (const name of readdirSync(join(repo, '.github/workflows')).sort()) {
@@ -521,9 +517,9 @@ jobs:
   auto-merge:
     # Only update pull requests, so other pull requests cost no runner time.
     if: >-
-      (github.event_name == 'pull_request' && (github.event.pull_request.user.login == 'dependabot[bot]' || startsWith(github.head_ref, 'release-kit/')))
+      (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
       || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
-          && (github.event.workflow_run.actor.login == 'dependabot[bot]' || startsWith(github.event.workflow_run.head_branch, 'release-kit/')))
+          && github.event.workflow_run.actor.login == 'dependabot[bot]')
       || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: write # merge the pull request
@@ -531,9 +527,6 @@ jobs:
       checks: read # merge when green: read the checks on the pull request
       statuses: read
     uses: ${KIT_REPO}/.github/workflows/auto-merge.yml@${ref}
-    with:
-      # The rollout bot's release-kit/update pull requests merge like Dependabot's.
-      bots: "dependabot[bot],${ROLLOUT_BOT}"
 `
 }
 
