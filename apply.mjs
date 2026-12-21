@@ -291,7 +291,11 @@ function writeWorkflow(path, content) {
 function noteOverwrite(path, content) {
   if (!exists(path) || read(path) === content || unchangedFromKit(basename(path), read(path)) !== false) return
   // The squash-only choice older callers took by hand is in .release.json now.
-  if (unchangedFromKit(basename(path), read(path).replace(/^ {4}with:\n {6}squash-only: true.*$/m, '    # with:\n    #   squash-only: true'))) return
+  const asShipped = `    # Uncomment when the repo allows only squash merges: a pull request is then
+    # checked by its title, not by the commits inside it (a squash merge drops them).
+    # with:
+    #   squash-only: true`
+  if (unchangedFromKit(basename(path), read(path).replace(/^(?: {4}#.*\n)* {4}with:\n {6}squash-only: true.*$/m, asShipped))) return
   skipped.push(`${path} had changes of the repo's own, which this version replaced: look at git diff -- ${path} and bring back what you need (a workflow without the "# release-kit" first line is the repo's, and apply leaves it alone)`)
 }
 /**

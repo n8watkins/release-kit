@@ -231,7 +231,7 @@ test('squash only: set from GitHub, a choice made by hand survives the upgrade, 
 
   // scribe and traybay: uncommented by hand in a 2.12.1 caller.
   const hand = trained('squash-hand')
-  hand.put(`${WORKFLOWS}/commits.yml`, fixture('commits.yml').replace(/^ {4}# with:\n {4}#   squash-only: true$/m, '    with:\n      squash-only: true'))
+  hand.put(`${WORKFLOWS}/commits.yml`, fixture('commits.yml').replace(/^ {4}# Uncomment[\s\S]*$/m, "    # This repo allows only squash merges: a pull request is checked by its title,\n    # not by the commits inside it (a squash merge drops them).\n    with:\n      squash-only: true\n"))
   assert.match(hand.text(`${WORKFLOWS}/commits.yml`), /^ {6}squash-only: true$/m)
   const out = run(KIT, 'node', ['apply.mjs', hand.repo], fakeGh({}))
   assert.equal(hand.config().squashOnly, true)
