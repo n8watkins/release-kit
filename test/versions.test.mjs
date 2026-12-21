@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { KIT, attempt, commit, makeRepo, run, tmp } from './helpers.mjs'
+import { SCRIPTS, adopt, attempt, commit, makeRepo, run, tmp } from './helpers.mjs'
 import { entryProblem, readVersion, setVersion, versionFilesProblems } from '../template/scripts/release-kit/versions.mjs'
 import { releaseCommitProblem } from '../template/scripts/release-kit/guard.mjs'
 
@@ -100,16 +100,16 @@ test('a Tauri app in app/: apply finds every version file, and a release bumps t
   tauriApp(repo)
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'chore: the app'])
-  run(KIT, 'node', ['apply.mjs', repo, '--vendored', '--vendored'])
+  adopt(repo)
   const config = JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8'))
   const files = ['app/src-tauri/tauri.conf.json', 'app/src-tauri/Cargo.toml', 'app/src-tauri/Cargo.lock', 'app/package.json', 'app/package-lock.json']
   assert.deepEqual(config.versionFiles, files)
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'chore: adopt release-kit'])
-  run(repo, 'node', ['scripts/release-kit/release.mjs', '--baseline', '--yes'])
+  run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--baseline', '--yes'])
   commit(repo, 'feat: dictate into any app')
-  run(repo, 'node', ['scripts/release-kit/release.mjs', '--yes'])
-  run(repo, 'node', ['scripts/release-kit/release.mjs', '--verify-tag', 'v0.9.0'])
+  run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--yes'])
+  run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--verify-tag', 'v0.9.0'])
   for (const file of files) assert.equal(readVersion(join(repo, file)), '0.9.0', file)
   assert.equal(run(repo, 'git', ['status', '--porcelain']), '')
   assert.match(readFileSync(join(repo, 'CHANGELOG.md'), 'utf8'), /## 0\.9\.0 - \d{4}-\d{2}-\d{2}\n\n### New\n\n- Dictate into any app\n/)
@@ -249,7 +249,7 @@ test('apply lists a uv.lock beside pyproject.toml by its presence, and warns whe
     write(repo, { 'pyproject.toml': PYPROJECT, 'uv.lock': lock })
     run(repo, 'git', ['add', '-A'])
     run(repo, 'git', ['commit', '-q', '-m', 'chore: the app'])
-    const applied = run(KIT, 'node', ['apply.mjs', repo, '--vendored'])
+    const applied = adopt(repo)
     assert.deepEqual(JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8')).versionFiles, ['pyproject.toml', 'uv.lock'], name)
     assert.doesNotMatch(applied, /the uv\.lock beside it isn't/, name)
     if (warning) assert.match(applied, warning, name)
@@ -315,7 +315,7 @@ test('a Python project: apply finds pyproject.toml and uv.lock, and a release bu
   write(repo, { 'pyproject.toml': PYPROJECT, 'uv.lock': UV_LOCK, 'src/devguard/__init__.py': INIT_PY, 'pass-env.ts': PASS_ENV })
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'chore: the app'])
-  run(KIT, 'node', ['apply.mjs', repo, '--vendored'])
+  adopt(repo)
   const configPath = join(repo, '.release.json')
   const config = JSON.parse(readFileSync(configPath, 'utf8'))
   assert.deepEqual(config.versionFiles, ['pyproject.toml', 'uv.lock'])
@@ -324,19 +324,19 @@ test('a Python project: apply finds pyproject.toml and uv.lock, and a release bu
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'chore: adopt release-kit'])
-  run(repo, 'node', ['scripts/release-kit/release.mjs', '--baseline', '--yes'])
+  run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--baseline', '--yes'])
   commit(repo, 'feat: guard every dev server')
-  run(repo, 'node', ['scripts/release-kit/release.mjs', '--yes'])
-  const verified = run(repo, 'node', ['scripts/release-kit/release.mjs', '--verify-tag', 'v0.2.0'])
+  run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--yes'])
+  const verified = run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--verify-tag', 'v0.2.0'])
   assert.match(verified, /v0\.2\.0 matches package\.json, pyproject\.toml, uv\.lock, src\/devguard\/__init__\.py \(pattern __version__ = "\(\.\*\)"\), pass-env\.ts/)
   for (const entry of ['pyproject.toml', 'uv.lock', ...patterns]) assert.equal(readVersion(typeof entry === 'string' ? join(repo, entry) : { ...entry, path: join(repo, entry.path) }), '0.2.0')
   assert.equal(readFileSync(join(repo, 'pyproject.toml'), 'utf8'), PYPROJECT.replace('version = "0.1.0"', 'version = "0.2.0"'))
   assert.equal(run(repo, 'git', ['status', '--porcelain']), '')
-  assert.deepEqual(run(repo, 'git', ['show', '--name-only', '--format=', 'HEAD']).trim().split('\n').sort(), ['CHANGELOG.md', 'package.json', 'pass-env.ts', 'pyproject.toml', 'releases.json', 'src/devguard/__init__.py', 'uv.lock'])
+  assert.deepEqual(run(repo, 'git', ['show', '--name-only', '--format=', 'HEAD']).trim().split('\n').sort(), ['CHANGELOG.md', 'package-lock.json', 'package.json', 'pass-env.ts', 'pyproject.toml', 'releases.json', 'src/devguard/__init__.py', 'uv.lock'])
 
   // A file that has drifted fails the tag check, naming it.
   writeFileSync(join(repo, 'pass-env.ts'), PASS_ENV)
-  const drifted = attempt(repo, 'node', ['scripts/release-kit/release.mjs', '--verify-tag', 'v0.2.0'])
+  const drifted = attempt(repo, 'node', [`${SCRIPTS}/release.mjs`, '--verify-tag', 'v0.2.0'])
   assert.equal(drifted.status, 1)
   assert.match(drifted.stderr, /tag v0\.2\.0 does not match: pass-env\.ts \(pattern const VERSION = "\(\.\*\)";\) has 0\.1\.0/)
 })
@@ -347,13 +347,13 @@ test('a bad versionFiles entry stops a release before anything changes, and appl
   writeFileSync(join(repo, '.release.json'), JSON.stringify({ versionFiles: ['pyproject.toml', { path: 'v.py', pattern: '__version__ = ".*"' }], workflows: 'vendored' }))
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'chore: the app'])
-  const applied = run(KIT, 'node', ['apply.mjs', repo, '--vendored'])
+  const applied = adopt(repo)
   assert.match(applied, /pyproject\.toml is listed but the uv\.lock beside it isn't/)
   assert.match(applied, /v\.py: pattern __version__ = "\.\*" must have exactly one capture group/)
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'chore: adopt release-kit'])
   commit(repo, 'feat: more')
-  const released = attempt(repo, 'node', ['scripts/release-kit/release.mjs', 'minor', '--yes'])
+  const released = attempt(repo, 'node', [`${SCRIPTS}/release.mjs`, 'minor', '--yes'])
   assert.equal(released.status, 1)
   assert.match(released.stderr, /\.release\.json "versionFiles": v\.py: pattern __version__ = "\.\*" must have exactly one capture group, the version, but has 0; pyproject\.toml is listed but the uv\.lock beside it isn't/)
   assert.equal(run(repo, 'git', ['status', '--porcelain']), '')
@@ -361,7 +361,7 @@ test('a bad versionFiles entry stops a release before anything changes, and appl
   // A pattern that no longer matches stops it too, before the bump.
   writeFileSync(join(repo, '.release.json'), JSON.stringify({ versionFiles: ['pyproject.toml', 'uv.lock', { path: 'v.py', pattern: 'VERSION = "(.*)"' }], workflows: 'vendored' }))
   run(repo, 'git', ['commit', '-qam', 'chore: fix config'])
-  const unmatched = attempt(repo, 'node', ['scripts/release-kit/release.mjs', 'minor', '--whole-history', '--yes'])
+  const unmatched = attempt(repo, 'node', [`${SCRIPTS}/release.mjs`, 'minor', '--whole-history', '--yes'])
   assert.equal(unmatched.status, 1)
   assert.match(unmatched.stderr, /v\.py: pattern VERSION = "\(\.\*\)" must match exactly once, but matches nowhere/)
   assert.equal(run(repo, 'git', ['status', '--porcelain']), '')

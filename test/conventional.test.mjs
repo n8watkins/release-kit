@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { RELEASE_TAG, compareVersions, lengthWarning, lint, nextVersion, parse, planRelease, suggestedBump, userFacing } from '../template/scripts/release-kit/conventional.mjs'
+import { RELEASE_TAG, compareVersions, lengthWarning, lint, nextVersion, parse, suggestedBump } from '../template/scripts/release-kit/conventional.mjs'
 import { messageFromFile } from '../template/scripts/release-kit/commit-msg.mjs'
 import { renderNotes } from '../template/scripts/release-kit/notes.mjs'
 
@@ -65,7 +65,6 @@ test('versions compare numerically, bump forward only, and the bump comes from t
   // Bot commits neither bump the version nor count as user-facing.
   const botFeat = { author: 'github-actions[bot]', message: 'feat: sync portfolios' }
   assert.equal(suggestedBump([botFeat, { author: 'N', message: 'fix: a' }]), 'patch')
-  assert.deepEqual(userFacing([botFeat, { author: 'dependabot[bot]', message: 'fix(deps): bump x' }]), [])
 })
 
 test('below 1.0.0 a breaking change bumps minor, and only --stable or "stable" reaches 1.0.0', () => {
@@ -78,19 +77,17 @@ test('below 1.0.0 a breaking change bumps minor, and only --stable or "stable" r
   assert.equal(suggestedBump([c('feat!: a')], { current: '1.4.0' }), 'major')
   assert.equal(suggestedBump([c('feat!: a')], { current: '0.13.0', stable: true }), 'major')
   // The plan, as the train and npm run release see it.
-  assert.equal(planRelease({ current: '0.13.0', commits: [c('feat!: drop the old API')] }).version, '0.14.0')
-  assert.equal(planRelease({ current: '0.13.2', commits: [c('feat: a')] }).version, '0.14.0')
-  assert.equal(planRelease({ current: '0.13.2', commits: [c('fix: a')] }).version, '0.13.3')
-  assert.equal(planRelease({ current: '0.0.3', commits: [c('feat!: a')] }).version, '0.1.0')
+  assert.equal(nextVersion('0.13.0', suggestedBump([c('feat!: drop the old API')], { current: '0.13.0' })), '0.14.0')
+  assert.equal(nextVersion('0.13.2', suggestedBump([c('feat: a')], { current: '0.13.2' })), '0.14.0')
+  assert.equal(nextVersion('0.13.2', suggestedBump([c('fix: a')], { current: '0.13.2' })), '0.13.3')
+  assert.equal(nextVersion('0.0.3', suggestedBump([c('feat!: a')], { current: '0.0.3' })), '0.1.0')
   // Going to 1.0 is never a side effect: an explicit major or 1.x version needs stable.
   for (const kind of ['major', '1.0.0', '2.0.0']) {
     assert.throws(() => nextVersion('0.13.0', kind), /below 1\.0\.0.*--stable/, kind)
-    assert.throws(() => planRelease({ current: '0.13.0', commits: [c('fix: a')], bump: kind }), /--stable/, kind)
   }
   assert.equal(nextVersion('0.13.0', 'major', { stable: true }), '1.0.0')
   assert.equal(nextVersion('0.13.0', '1.0.0', { stable: true }), '1.0.0')
-  assert.equal(planRelease({ current: '0.13.0', commits: [c('feat!: a')], stable: true }).version, '1.0.0')
-  assert.equal(planRelease({ current: '0.13.0', commits: [c('fix: a')], bump: 'major', stable: true }).version, '1.0.0')
+  assert.equal(nextVersion('0.13.0', suggestedBump([c('feat!: a')], { current: '0.13.0', stable: true }), { stable: true }), '1.0.0')
   // Within 0.y.z an explicit version is still fine.
   assert.equal(nextVersion('0.13.0', '0.20.0'), '0.20.0')
 })
@@ -143,23 +140,14 @@ test('release tags are exactly vX.Y.Z', () => {
   }
 })
 
-test('the release train plans a release only for user-facing work', () => {
-  const c = (message, author = 'N') => ({ author, message })
-  assert.deepEqual(planRelease({ current: '1.1.0', commits: [] }), { release: false, reason: 'no commits' })
-  const chores = planRelease({ current: '1.1.0', commits: [c('docs: a'), c('chore: b'), c('test: c'), c('chore(release): v1.1.0', 'github-actions[bot]')] })
-  assert.equal(chores.release, false)
-  assert.match(chores.reason, /4 commits, none user-facing/)
-  assert.deepEqual(planRelease({ current: '1.1.0', commits: [c('docs: a'), c('fix: b')] }), { release: true, reason: '1 user-facing of 2 commits', bump: 'patch', version: '1.1.1' })
-  assert.equal(planRelease({ current: '1.1.0', commits: [c('perf: a')] }).version, '1.1.1')
-  assert.equal(planRelease({ current: '1.1.0', commits: [c('security: a')] }).version, '1.1.1')
-  assert.equal(planRelease({ current: '1.1.0', commits: [c('fix: a'), c('feat(ui): b')] }).version, '1.2.0')
-  assert.equal(planRelease({ current: '1.1.0', commits: [c('refactor!: drop the old API')] }).version, '2.0.0')
-  assert.equal(planRelease({ current: '0.4.2', commits: [c('feat: a')] }).version, '0.5.0')
-  assert.equal(planRelease({ current: '1.1.0', commits: [c('feat: a', 'dependabot[bot]')] }).release, false)
-  // An explicit bump releases any commits, user-facing or not.
-  assert.deepEqual(planRelease({ current: '1.1.0', commits: [c('docs: a')], bump: 'minor' }), { release: true, reason: 'minor requested, 1 commit', bump: 'minor', version: '1.2.0' })
-  assert.equal(planRelease({ current: '1.1.0', commits: [], bump: 'major' }).release, false)
-  assert.throws(() => planRelease({ current: '1.1.0', commits: [c('fix: a')], bump: 'huge' }), /unknown bump/)
+test('the bump follows what a user would notice', () => {
+  const next = (current, ...messages) => nextVersion(current, suggestedBump(messages.map((message) => ({ author: 'N', message })), { current }))
+  assert.equal(next('1.1.0', 'docs: a', 'fix: b'), '1.1.1')
+  assert.equal(next('1.1.0', 'perf: a'), '1.1.1')
+  assert.equal(next('1.1.0', 'fix: a', 'feat(ui): b'), '1.2.0')
+  assert.equal(next('1.1.0', 'refactor!: drop the old API'), '2.0.0')
+  assert.equal(next('0.4.2', 'feat: a'), '0.5.0')
+  assert.throws(() => nextVersion('1.1.0', 'huge'), /unknown bump/)
 })
 
 test('a pull request title is checked as typed, since a squash merge commits it to main', async () => {

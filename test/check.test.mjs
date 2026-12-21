@@ -34,9 +34,8 @@ test('apply --check exits 1 and lists a file apply would add, change or remove, 
   rmSync(join(repo, '.github/workflows/security.yml'))
   const autoMerge = join(repo, '.github/workflows/auto-merge.yml')
   writeFileSync(autoMerge, readFileSync(autoMerge, 'utf8').replace('statuses: read', 'statuses: none'))
-  // A leftover copy of the scripts, which package mode runs from node_modules instead.
-  mkdirSync(join(repo, 'scripts/release-kit'), { recursive: true })
-  writeFileSync(join(repo, 'scripts/release-kit/release.mjs'), '// old copy\n')
+  // The retired train's caller, as kit 2.12.1 wrote it.
+  writeFileSync(join(repo, '.github/workflows/release-train.yml'), readFileSync(join(KIT, 'test/fixtures/release-train.yml'), 'utf8'))
   const before = status(repo)
 
   const result = check(repo)
@@ -44,14 +43,14 @@ test('apply --check exits 1 and lists a file apply would add, change or remove, 
   assert.match(result.stdout, new RegExp(`^release-kit v${v} adds or changes 3 files; run npx release-kit apply \\.$`, 'm'))
   assert.match(result.stdout, /^ {2}added {3}\.github\/workflows\/security\.yml$/m)
   assert.match(result.stdout, /^ {2}changed \.github\/workflows\/auto-merge\.yml$/m)
-  assert.match(result.stdout, /^ {2}removed scripts\/release-kit\/release\.mjs$/m)
+  assert.match(result.stdout, /^ {2}removed \.github\/workflows\/release-train\.yml$/m)
   assert.equal(status(repo), before, '--check changed the repo')
 
   const json = check(repo, '--json')
   assert.equal(json.status, 1)
   const report = JSON.parse(json.stdout)
   assert.equal(report.check, true)
-  assert.deepEqual(report.files, { added: ['.github/workflows/security.yml'], changed: ['.github/workflows/auto-merge.yml'], removed: ['scripts/release-kit/release.mjs'] })
+  assert.deepEqual(report.files, { added: ['.github/workflows/security.yml'], changed: ['.github/workflows/auto-merge.yml'], removed: ['.github/workflows/release-train.yml'] })
 
   // Running apply clears it.
   run(KIT, 'node', ['apply.mjs', repo])

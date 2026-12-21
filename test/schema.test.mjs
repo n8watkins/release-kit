@@ -45,7 +45,7 @@ test('adopters.json and the .release.json apply writes validate against their sc
   const result = ok('schema/adopters.v2.json', join(KIT, 'adopters.json'))
   assert.equal(result.status, 0, result.stdout + result.stderr)
   const repo = makeRepo(tmp('schema'))
-  run(KIT, 'node', ['apply.mjs', repo, '--train'])
+  run(KIT, 'node', ['apply.mjs', repo, '--level', 'light'])
   const path = join(repo, '.release.json')
   const written = ok('schema/release-config.v1.json', path)
   assert.equal(written.status, 0, written.stdout + written.stderr)

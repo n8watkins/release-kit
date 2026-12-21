@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { attribute, bodyKind, summaryFromNotes } from '../template/scripts/release-kit/backfill.mjs'
 import { BASELINE_NOTE } from '../template/scripts/release-kit/git.mjs'
 import { addReleases, documentProblems, emptyDocument, releaseEntry, serialize } from '../template/scripts/release-kit/releases.mjs'
-import { KIT, attempt, bot, commit, makeRepo, run, tmp } from './helpers.mjs'
+import { KIT, adopt, attempt, bot, commit, makeRepo, run, tmp } from './helpers.mjs'
 
 const BACKFILL = join(KIT, 'template/scripts/release-kit/backfill.mjs')
 
@@ -157,13 +157,4 @@ test('backfill refuses what it can not do safely', () => {
   writeFileSync(join(repo, '.release.json'), '{}')
   writeFileSync(join(repo, 'releases.json'), '{"schemaVersion": 9, "releases": []}')
   assert.match(attempt(repo, 'node', [BACKFILL]).stderr, /schemaVersion 9/)
-})
-
-test('a vendored repo gets backfill.mjs, and its RELEASING.md names it, since npx release-kit is not installed there', () => {
-  const repo = makeRepo(tmp('backfill-vendored'))
-  run(KIT, 'node', ['apply.mjs', repo, '--vendored'])
-  assert.ok(existsSync(join(repo, 'scripts/release-kit/backfill.mjs')))
-  const releasing = readFileSync(join(repo, 'RELEASING.md'), 'utf8')
-  assert.match(releasing, /`node scripts\/release-kit\/backfill\.mjs` adds release tags/)
-  assert.doesNotMatch(releasing, /npx release-kit (backfill|protect)/)
 })

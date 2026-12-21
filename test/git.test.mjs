@@ -3,12 +3,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { KIT, attempt, commit, makeRepo, outputs, run, tmp } from './helpers.mjs'
+import { SCRIPTS, adopt, attempt, commit, makeRepo, run, tmp } from './helpers.mjs'
 
-const SCRIPTS = 'scripts/release-kit'
 const applied = (options) => {
   const repo = makeRepo(tmp('git'), options)
-  run(KIT, 'node', ['apply.mjs', repo, '--vendored', '--vendored'])
+  adopt(repo)
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'chore: adopt release-kit'])
   return repo
@@ -42,7 +41,7 @@ test('a long history without a tag (more than 1 MB of git log) still lists every
   }
   const proc = attempt(repo, 'git', ['fast-import', '--quiet'], {}, stream)
   assert.equal(proc.status, 0)
-  run(KIT, 'node', ['apply.mjs', repo, '--vendored', '--vendored'])
+  adopt(repo)
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'chore: adopt release-kit'])
   const dry = attempt(repo, 'node', [`${SCRIPTS}/release.mjs`, '--dry-run'])
@@ -68,7 +67,7 @@ test('tag names and refs are checked before git or the shell sees them', () => {
   assert.match(option.stderr, /"-p" is not a commit/)
   // A version that isn't x.y.z never becomes a tag.
   const odd = makeRepo(tmp('odd'), { version: '1.0.0-rc.1' })
-  run(KIT, 'node', ['apply.mjs', odd, '--vendored'])
+  adopt(odd)
   assert.match(attempt(odd, 'node', [`${SCRIPTS}/release.mjs`, '--baseline', '--yes']).stderr, /has version "1\.0\.0-rc\.1", not x\.y\.z/)
   assert.equal(run(odd, 'git', ['tag', '--list']), '')
 })
@@ -131,18 +130,16 @@ test('a 0.y.z repo releases a breaking change as a minor, and reaches 1.0.0 only
   commit(repo, 'feat!: settings live in one file now')
   const release = (...args) => attempt(repo, 'node', [`${SCRIPTS}/release.mjs`, ...args, '--yes'])
   assert.match(release('--dry-run').stdout, /0\.13\.0 -> 0\.14\.0 \(minor\)/)
-  assert.match(outputs(release('--plan').stdout).version, /^0\.14\.0$/)
   // An explicit major, or a 1.x version, is refused: going stable is its own step.
   for (const kind of ['major', '1.0.0']) {
     assert.match(release(kind, '--dry-run').stderr, /0\.13\.0 is below 1\.0\.0.*--stable/, kind)
-    assert.match(release('--plan', kind).stderr, /--stable/, kind)
   }
   assert.match(release('--stable', '--dry-run').stdout, /0\.13\.0 -> 1\.0\.0 \(major\)/)
   assert.match(release('--stable', '1.0.0', '--dry-run').stdout, /-> 1\.0\.0/)
-  // "stable": true in .release.json: the train and npm run release follow plain SemVer.
+  // "stable": true in .release.json: releases follow plain SemVer.
   writeFileSync(join(repo, '.release.json'), JSON.stringify({ versionFiles: [], stable: true }))
   run(repo, 'git', ['commit', '-q', '-am', 'chore: declare 1.0'])
-  assert.equal(outputs(release('--plan').stdout).version, '1.0.0')
+  assert.match(release('--dry-run').stdout, /0\.13\.0 -> 1\.0\.0 \(major\)/)
   writeFileSync(join(repo, '.release.json'), JSON.stringify({ versionFiles: [], stable: 'yes' }))
   assert.match(release('--dry-run').stderr, /"stable" must be true or false/)
   // --stable is for 0.y.z only.
@@ -200,6 +197,16 @@ test('--push checks origin and release:check first, and undoes the release if th
   const failing = attempt(repo, 'node', [`${SCRIPTS}/release.mjs`, '--push', '--yes'])
   assert.match(failing.stderr, /release:check failed; nothing was committed or tagged/)
   assert.deepEqual(state(), red)
+  // --no-check skips only that quick look: the gate still runs the check, in a clean clone.
+  run(repo, 'git', ['push', '-q', '--no-verify', 'origin', 'main'])
+  const gated = attempt(repo, 'node', [`${SCRIPTS}/release.mjs`, '--push', '--no-check', '--yes'])
+  assert.match(gated.stderr, /release:check failed in a clean clone of the release commit, after a clean npm ci, so the release commit and v1\.0\.1 were undone; nothing was tagged on GitHub/)
+  assert.deepEqual(state(), red)
+  assert.doesNotMatch(run(repo, 'git', ['ls-remote', remote]), /v1\.0\.1/)
+  pkg.scripts['release:check'] = 'echo ok'
+  writeFileSync(join(repo, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`)
+  run(repo, 'git', ['commit', '-q', '-am', 'chore: a check that passes'])
+  const green = state()
 
   // The remote rejects the push: the release commit and tag are undone.
   // (The local commits are on origin first, as if merged: the pre-push guard
@@ -210,7 +217,7 @@ test('--push checks origin and release:check first, and undoes the release if th
   assert.notEqual(rejected.status, 0)
   assert.match(rejected.stderr, /the push was rejected, so the release commit and v1\.0\.1 were undone/)
   assert.match(rejected.stderr, /protected branch/)
-  assert.deepEqual(state(), red)
+  assert.deepEqual(state(), green)
   assert.equal(run(repo, 'git', ['status', '--porcelain']), '')
   // And the rerun works once the remote accepts it.
   run(repo, 'rm', [join(remote, 'hooks', 'pre-receive')])

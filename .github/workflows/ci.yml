@@ -51,7 +51,7 @@ jobs:
         run: npm install --global "npm@$NPM_VERSION"
       - run: npm test
 
-  # The shipped workflows, called the way a repo in reusable mode calls them.
+  # The shipped workflows, called the way other repos call them.
   reusable-commits:
     name: Reusable commit check
     uses: ./.github/workflows/commits.yml

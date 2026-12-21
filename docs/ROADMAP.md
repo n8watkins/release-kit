@@ -1,7 +1,17 @@
 # Roadmap
 
-Designs for what comes next, with a difficulty for each item and the exact steps only the owner can take.
-Nothing here is built yet, except items 7, 8 and 9, which stay here as a record of their design: item 7 shipped in v2.4.0, and items 8 and 9 are on main for the next release.
+## The freeze
+
+**Features are frozen since v3.0.0 (2026-12-21, the owner's decision).**
+An audit found the kit cost more than it gave: it had grown to several install modes, a scheduled release train and a rollout bot that few or no repos used, and each needed upkeep in all of them.
+v3.0.0 took those out and fixed what hurt: failed releases behind public tags, and checks that failed over a long title.
+
+- **Still done:** bug fixes, security updates, and changes GitHub, npm, Node or Dependabot force.
+- **Not done:** new features, new options and new install modes, including every open design below.
+- **What would change that:** a real, repeated problem in a repo that uses the kit, that a fix can't solve, and the owner's word.
+
+The designs below stay as a record.
+Items 7 and 9 are built; items 8 and 10 were retired.
 What is built is in the [README](../README.md); the reasoning behind the order is in the [November 2026 review](REVIEW_2026-11.md#6-roadmap).
 
 Difficulty is for one developer working with an agent, including tests and docs: **S** is under a day, **M** one to three days, **L** a week or more.
@@ -82,7 +92,6 @@ A build provenance attestation proves the file came from that repo's Release wor
   `npm run release` with no `--pre` from a pre-release cuts the stable `X.Y.Z`.
 - `RELEASE_TAG` gains an optional `-<channel>.<n>` part; every place that reads tags (previous tag, `--verify-tag`, the workflows' tag check) is updated, and the notes of a stable release cover everything since the previous stable one.
 - The Release workflow publishes a pre-release tag as a GitHub pre-release (`--prerelease`), never as "Latest".
-- The release train never cuts pre-releases.
 - `.release.json` `"prerelease": ["beta", "rc"]` lists the allowed channels.
 
 **Owner steps.** None.
@@ -93,7 +102,7 @@ A build provenance attestation proves the file came from that repo's Release wor
 
 **Design.**
 
-- `.release.json` `"train": { "mode": "pr" }` makes the train open or update one pull request from `release/next` instead of tagging: the bumped version files and the new CHANGELOG.md section, with the notes as the description.
+- A setting makes a workflow open or update one pull request from `release/next` instead of tagging: the bumped version files and the new CHANGELOG.md section, with the notes as the description.
 - Editing the CHANGELOG.md section in the PR is how a person rewords the notes; the tag carries the merged text, as releases already do.
 - Merging it (title `chore(release): vX.Y.Z`) triggers a small `tag-on-merge` job that tags the merge commit and starts the Release workflow.
 - The PR is opened with a deploy key, because a PR opened with `GITHUB_TOKEN` runs no CI.
@@ -123,7 +132,7 @@ A build provenance attestation proves the file came from that repo's Release wor
 - `.release.json` `"packages": ["packages/*"]`: each package has its own version, tags `<name>@X.Y.Z`, and CHANGELOG.md.
 - A commit belongs to the packages whose folders it touches; the scope can name one explicitly.
 - Bumps are per package; a package that depends on a bumped workspace package gets a patch.
-- The train releases every package with user-facing work, one tag each, in one push.
+- A release covers every package with user-facing work, one tag each, in one push.
 - This is the largest item and no adopter needs it today, so it waits for one that does.
 
 **Owner steps.** None.
@@ -224,7 +233,7 @@ Rulesets are available on GitHub Free for public repos.
    JSON
    ```
 
-   A repo with the release train uses `npx release-kit protect --checks "check / check"` instead, which also sets up the train's deploy key.
+   Or run `npx release-kit protect`, which sets up the same rules and the ones for release tags.
 3. Allow auto-merge in each:
 
    ```sh

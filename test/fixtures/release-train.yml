@@ -29,11 +29,11 @@ permissions:
 jobs:
   train:
     # Only the upstream repo publishes: a fork's tags and runs release nothing.
-    if: github.repository == 'UPSTREAM_REPO' # release-kit: fork guard
+    if: github.repository == 'o/r' # release-kit: fork guard
     permissions:
       contents: write # push the release commit, the tag and the temporary check branch
       actions: write # start train.checks and the Release workflow
-    uses: KIT_REPO/.github/workflows/release-train.yml@KIT_REF
+    uses: n8watkins/release-kit/.github/workflows/release-train.yml@v2.12.1
     with:
       bump: ${{ inputs.bump || 'auto' }}
       dry-run: ${{ inputs.dry-run == true }}

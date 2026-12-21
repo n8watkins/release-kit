@@ -5,6 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { SCRIPTS, adopt } from './helpers.mjs'
 
 const KIT = new URL('..', import.meta.url).pathname
 const run = (cwd, cmd, args) => execFileSync(cmd, args, { cwd, encoding: 'utf8', env: { ...process.env, GITHUB_ACTIONS: '', RELEASE_KIT_OFFLINE: '1', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@t' } })
@@ -19,7 +20,7 @@ test('apply, then the hook, the release command and tag verification all work', 
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'Initial commit'])
 
-  const applied = run(KIT, 'node', ['apply.mjs', repo, '--vendored'])
+  const applied = adopt(repo)
   const kitVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
   assert.match(applied, new RegExp(`release-kit ${kitVersion.replaceAll('.', '\\.')} applied`))
   const pkg = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'))
@@ -27,7 +28,7 @@ test('apply, then the hook, the release command and tag verification all work', 
   assert.deepEqual(JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8')).versionFiles, ['manifest.json'])
   assert.match(readFileSync(join(repo, 'AGENTS.md'), 'utf8'), /- Be nice\.[\s\S]*<!-- release-kit -->/)
   // Re-applying replaces the snippet instead of adding a second one.
-  run(KIT, 'node', ['apply.mjs', repo, '--vendored'])
+  adopt(repo)
   assert.equal(readFileSync(join(repo, 'AGENTS.md'), 'utf8').match(/<!-- release-kit -->/g).length, 1)
 
   run(repo, 'git', ['add', '-A'])
@@ -35,7 +36,7 @@ test('apply, then the hook, the release command and tag verification all work', 
 
   // Baseline: tag the version the repo is already at, marked so the workflow
   // skips publishing it; the first release then starts from here.
-  assert.match(run(repo, 'node', ['scripts/release-kit/release.mjs', '--baseline', '--yes']), /tagged v0\.1\.0 at HEAD as a baseline/)
+  assert.match(run(repo, 'node', [join(SCRIPTS, 'release.mjs'), '--baseline', '--yes']), /tagged v0\.1\.0 at HEAD as a baseline/)
   assert.match(run(repo, 'git', ['tag', '-l', '--format=%(contents)', 'v0.1.0']), /release-kit baseline/)
 
   // The hook rejects a plain-sentence message.
@@ -49,11 +50,11 @@ test('apply, then the hook, the release command and tag verification all work', 
   run(repo, 'git', ['add', 'b.txt'])
   run(repo, 'git', ['commit', '-q', '-m', 'docs: explain the thing'])
 
-  const dry = run(repo, 'node', ['scripts/release-kit/release.mjs', '--dry-run'])
+  const dry = run(repo, 'node', [join(SCRIPTS, 'release.mjs'), '--dry-run'])
   assert.match(dry, /0\.1\.0 -> 0\.2\.0 \(minor\), 2 commits since v0\.1\.0/)
   assert.equal(JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version, '0.1.0')
 
-  run(repo, 'node', ['scripts/release-kit/release.mjs', '--yes'])
+  run(repo, 'node', [join(SCRIPTS, 'release.mjs'), '--yes'])
   assert.equal(JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version, '0.2.0')
   assert.equal(JSON.parse(readFileSync(join(repo, 'manifest.json'), 'utf8')).version, '0.2.0')
   assert.equal(run(repo, 'git', ['tag', '--list']).trim(), 'v0.1.0\nv0.2.0')
@@ -63,21 +64,21 @@ test('apply, then the hook, the release command and tag verification all work', 
   assert.doesNotMatch(changelog, /explain the thing/)
 
   // CI's checks: the tag matches every version file; the range check passes.
-  assert.match(run(repo, 'node', ['scripts/release-kit/release.mjs', '--verify-tag', 'v0.2.0']), /matches package\.json, manifest\.json/)
-  const mismatch = attempt(repo, 'node', ['scripts/release-kit/release.mjs', '--verify-tag', 'v0.3.0'])
+  assert.match(run(repo, 'node', [join(SCRIPTS, 'release.mjs'), '--verify-tag', 'v0.2.0']), /matches package\.json, manifest\.json/)
+  const mismatch = attempt(repo, 'node', [join(SCRIPTS, 'release.mjs'), '--verify-tag', 'v0.3.0'])
   assert.notEqual(mismatch.status, 0)
   assert.match(mismatch.stderr, /does not match/)
-  assert.equal(attempt(repo, 'node', ['scripts/release-kit/commit-msg.mjs', '--range', 'HEAD~3..HEAD']).status, 0)
+  assert.equal(attempt(repo, 'node', [join(SCRIPTS, 'commit-msg.mjs'), '--range', 'HEAD~3..HEAD']).status, 0)
   // Notes for the tag, as the workflow builds them.
-  assert.match(run(repo, 'node', ['scripts/release-kit/notes.mjs', '--to', 'v0.2.0']), /### New\n\n- Add a thing/)
+  assert.match(run(repo, 'node', [join(SCRIPTS, 'notes.mjs'), '--to', 'v0.2.0']), /### New\n\n- Add a thing/)
 
   // Run through a symlinked scripts folder (as this kit runs itself), the notes still print.
-  run(repo, 'ln', ['-s', 'scripts/release-kit', 'linked-kit'])
+  run(repo, 'ln', ['-s', SCRIPTS, 'linked-kit'])
   assert.match(run(repo, 'node', ['linked-kit/notes.mjs', '--to', 'v0.2.0']), /### New/)
   run(repo, 'rm', ['linked-kit'])
 
   // Nothing new to release.
-  const empty = attempt(repo, 'node', ['scripts/release-kit/release.mjs', '--yes'])
+  const empty = attempt(repo, 'node', [join(SCRIPTS, 'release.mjs'), '--yes'])
   assert.match(empty.stderr, /nothing to release/)
   assert.ok(existsSync(join(repo, 'RELEASING.md')))
 })
@@ -87,68 +88,11 @@ test('a husky repo gets its hook in .husky and no .githooks folder', () => {
   run(repo, 'git', ['init', '-q', '-b', 'main'])
   writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'demo', version: '1.0.0', scripts: { prepare: 'husky', build: 'echo b' } }, null, 2))
   run(repo, 'mkdir', ['.husky'])
-  const out = run(KIT, 'node', ['apply.mjs', repo, '--vendored'])
+  const out = run(KIT, 'node', ['apply.mjs', repo])
   assert.ok(existsSync(join(repo, '.husky/commit-msg')))
   assert.ok(!existsSync(join(repo, '.githooks')))
   assert.equal(JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).scripts.prepare, 'husky')
   assert.doesNotMatch(out, /prepare/)
-})
-
-test('--train adds the release train on its schedule, and re-running keeps it until --no-train', async () => {
-  const { makeRepo, tmp, run: quiet } = await import('./helpers.mjs')
-  const repo = makeRepo(tmp('apply-train'))
-  const train = join(repo, '.github/workflows/release-train.yml')
-  quiet(KIT, 'node', ['apply.mjs', repo, '--vendored'])
-  assert.ok(!existsSync(train), 'the train is opt-in')
-
-  assert.match(quiet(KIT, 'node', ['apply.mjs', repo, '--vendored', '--train']), /vendored mode, release train "0 16 \* \* 1"/)
-  assert.match(readFileSync(train, 'utf8'), /^ {4}- cron: "0 16 \* \* 1" # release-kit: schedule$/m)
-  assert.equal(readFileSync(train, 'utf8'), readFileSync(join(KIT, 'template/.github/workflows/release-train.yml'), 'utf8'))
-
-  quiet(KIT, 'node', ['apply.mjs', repo, '--vendored', '--schedule', '30 15 * * FRI'])
-  assert.match(readFileSync(train, 'utf8'), /- cron: "30 15 \* \* FRI" # release-kit: schedule/)
-  assert.deepEqual(JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8')), { versionFiles: [], workflows: 'vendored', train: { schedule: '30 15 * * FRI' } })
-  // An upgrade with no options keeps the train and its schedule.
-  quiet(KIT, 'node', ['apply.mjs', repo, '--vendored'])
-  assert.match(readFileSync(train, 'utf8'), /- cron: "30 15 \* \* FRI"/)
-
-  for (const bad of ['0 16 * * 1" ; echo', '0 16 * *', '0 16 * * 1\n']) {
-    const result = attempt(KIT, 'node', ['apply.mjs', repo, '--vendored', '--schedule', bad])
-    assert.notEqual(result.status, 0, bad)
-    assert.match(result.stderr, /is not a five-field cron schedule/)
-  }
-
-  assert.match(quiet(KIT, 'node', ['apply.mjs', repo, '--vendored', '--no-train']), /release-train\.yml removed/)
-  assert.ok(!existsSync(train))
-  assert.deepEqual(JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8')), { versionFiles: [], workflows: 'vendored' })
-})
-
-test('--reusable writes callers of the pinned kit workflows, and --vendored switches back', async () => {
-  const { KIT_VERSION, makeRepo, tmp, run: quiet } = await import('./helpers.mjs')
-  const repo = makeRepo(tmp('apply-reusable'))
-  writeFileSync(join(repo, '.release.json'), JSON.stringify({ versionFiles: ['manifest.json'], node: '24' }))
-  writeFileSync(join(repo, 'manifest.json'), JSON.stringify({ version: '1.0.0' }))
-  const workflow = (name) => readFileSync(join(repo, '.github/workflows', name), 'utf8')
-
-  quiet(KIT, 'node', ['apply.mjs', repo, '--reusable', '--train'])
-  assert.match(workflow('commits.yml'), new RegExp(`^ {4}uses: n8watkins/release-kit/\\.github/workflows/commits\\.yml@v${KIT_VERSION.replaceAll('.', '\\.')}$`, 'm'))
-  assert.match(workflow('release.yml'), /uses: n8watkins\/release-kit\/\.github\/workflows\/release\.yml@v/)
-  assert.match(workflow('release-train.yml'), /- cron: "0 16 \* \* 1"[\s\S]*uses: n8watkins\/release-kit\/\.github\/workflows\/release-train\.yml@v/)
-  assert.doesNotMatch(workflow('release.yml'), /npm ci/)
-  // The scripts still come along: the hook and npm run release run locally.
-  assert.ok(existsSync(join(repo, 'scripts/release-kit/release.mjs')))
-  // Choices and settings the repo already had are kept.
-  assert.deepEqual(JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8')), { versionFiles: ['manifest.json'], node: '24', workflows: 'reusable', train: { schedule: '0 16 * * 1' } })
-
-  const sha = 'b'.repeat(40)
-  quiet(KIT, 'node', ['apply.mjs', repo, '--kit-ref', sha])
-  assert.match(workflow('commits.yml'), new RegExp(`commits\\.yml@${sha} # release-kit ${KIT_VERSION.replaceAll('.', '\\.')}$`, 'm'))
-  assert.notEqual(attempt(KIT, 'node', ['apply.mjs', repo, '--kit-ref', 'v1;id']).status, 0)
-
-  quiet(KIT, 'node', ['apply.mjs', repo, '--vendored'])
-  assert.equal(workflow('release.yml'), readFileSync(join(KIT, 'template/.github/workflows/release.yml'), 'utf8'))
-  assert.ok(existsSync(join(repo, '.github/workflows/release-train.yml')))
-  assert.equal(JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8')).workflows, 'vendored')
 })
 
 test("a workflow the kit didn't write is left alone unless --force", async () => {
@@ -156,12 +100,10 @@ test("a workflow the kit didn't write is left alone unless --force", async () =>
   const repo = makeRepo(tmp('apply-own'))
   run(repo, 'mkdir', ['-p', '.github/workflows'])
   writeFileSync(join(repo, '.github/workflows/release.yml'), 'name: Mine\n')
-  assert.match(quiet(KIT, 'node', ['apply.mjs', repo, '--vendored', '--train']), /release\.yml exists and isn't from the kit/)
+  assert.match(quiet(KIT, 'node', ['apply.mjs', repo]), /release\.yml exists and isn't from the kit/)
   assert.equal(readFileSync(join(repo, '.github/workflows/release.yml'), 'utf8'), 'name: Mine\n')
-  quiet(KIT, 'node', ['apply.mjs', repo, '--vendored', '--force'])
+  quiet(KIT, 'node', ['apply.mjs', repo, '--force'])
   assert.match(readFileSync(join(repo, '.github/workflows/release.yml'), 'utf8'), /release-kit/)
-  const usage = attempt(KIT, 'node', ['apply.mjs', repo, '--reusable', '--vendored'])
-  assert.match(usage.stderr, /pick one of --package, --reusable and --vendored/)
 })
 
 test("a repo's own workflow that runs the kit is still the repo's own", async () => {
@@ -175,7 +117,7 @@ test("a repo's own workflow that runs the kit is still the repo's own", async ()
   writeFileSync(join(repo, '.github/workflows/release-train.yml'), own)
   assert.match(quiet(KIT, 'node', ['apply.mjs', repo]), /release\.yml exists and isn't from the kit/)
   assert.equal(readFileSync(join(repo, '.github/workflows/release.yml'), 'utf8'), own)
-  // Without --train, apply removes only a train it wrote.
+  // A train workflow of the repo's own isn't the kit's to remove.
   assert.equal(readFileSync(join(repo, '.github/workflows/release-train.yml'), 'utf8'), own)
   // Its own workflows, which start with the marker, are still upgraded.
   assert.match(readFileSync(join(repo, '.github/workflows/commits.yml'), 'utf8'), /^# release-kit/)
@@ -206,8 +148,8 @@ test("apply leaves other hook managers and an existing release script alone, and
   ]) {
     const repo = makeRepo(tmp('apply-hooks'))
     setup(repo)
-    const out = quiet(KIT, 'node', ['apply.mjs', repo, '--vendored'])
-    assert.match(out, /so the kit's hooks are not installed: add {2}node scripts\/release-kit\/commit-msg\.mjs "\$1" {2}to the commit-msg hook there .*, and {2}node scripts\/release-kit\/guard\.mjs "\$@" {2}to the pre-push hook/)
+    const out = quiet(KIT, 'node', ['apply.mjs', repo])
+    assert.match(out, /so the kit's hooks are not installed: add {2}npx --no-install release-kit commit-msg "\$1" {2}to the commit-msg hook there .*, and {2}npx --no-install release-kit pre-push "\$@" {2}to the pre-push hook/)
     assert.ok(!existsSync(join(repo, '.githooks')))
     assert.equal(JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).scripts.prepare, undefined)
     assert.notEqual(attempt(repo, 'git', ['config', '--local', 'core.hooksPath']).stdout.trim(), '.githooks')
@@ -215,42 +157,25 @@ test("apply leaves other hook managers and an existing release script alone, and
 
   const repo = makeRepo(tmp('apply-script'), { scripts: { release: 'semantic-release', build: 'echo b' } })
   writeFileSync(join(repo, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n')
-  const out = quiet(KIT, 'node', ['apply.mjs', repo, '--vendored'])
+  const out = quiet(KIT, 'node', ['apply.mjs', repo])
   assert.match(out, /already has a "release" script \(semantic-release\); left alone/)
   assert.match(out, /pnpm-lock\.yaml but no package-lock\.json: the workflows install with npm ci/)
   assert.equal(JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).scripts.release, 'semantic-release')
-  quiet(KIT, 'node', ['apply.mjs', repo, '--vendored', '--force'])
-  assert.equal(JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).scripts.release, 'node scripts/release-kit/release.mjs')
+  quiet(KIT, 'node', ['apply.mjs', repo, '--force'])
+  assert.equal(JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).scripts.release, 'release-kit release')
 })
 
-test('--train-checks lists the workflows the train runs on its release commit, and upgrades keep them', async () => {
-  const { makeRepo, tmp, run: quiet } = await import('./helpers.mjs')
-  const repo = makeRepo(tmp('apply-checks'))
-  const config = () => JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8'))
-  assert.match(quiet(KIT, 'node', ['apply.mjs', repo, '--vendored', '--train-checks', 'ci.yml, commits.yml']), /now: ci\.yml, commits\.yml/)
-  assert.deepEqual(config().train, { schedule: '0 16 * * 1', checks: ['ci.yml', 'commits.yml'] })
-  quiet(KIT, 'node', ['apply.mjs', repo, '--vendored', '--schedule', '0 9 * * 5'])
-  assert.deepEqual(config().train, { schedule: '0 9 * * 5', checks: ['ci.yml', 'commits.yml'] })
-  assert.match(attempt(KIT, 'node', ['apply.mjs', repo, '--vendored', '--train-checks', 'ci.yml;id']).stderr, /takes workflow file names/)
-})
-
-test('package mode (the default): the kit is a dev dependency, run from node_modules, and kept current by Dependabot', async () => {
+test('the kit is a dev dependency, run from node_modules, and kept current by Dependabot', async () => {
   const { KIT_VERSION, makeRepo, tmp, run: quiet } = await import('./helpers.mjs')
   const repo = makeRepo(tmp('apply-package'), { scripts: { lint: 'echo lint' } })
-  // A repo applied before package mode existed: copied scripts and no mode saved.
-  run(repo, 'mkdir', ['-p', 'scripts/release-kit'])
-  writeFileSync(join(repo, 'scripts/release-kit/VERSION'), '1.0.0\n')
-  writeFileSync(join(repo, '.release.json'), JSON.stringify({ versionFiles: [] }))
-
   const out = quiet(KIT, 'node', ['apply.mjs', repo])
-  assert.match(out, /package mode/)
+  assert.match(out, /\(release level\)/)
   assert.match(out, /gh api -X PATCH repos\/\{owner\}\/\{repo\} -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=PR_BODY/)
   const pkg = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'))
   assert.equal(pkg.devDependencies['release-kit'], `github:n8watkins/release-kit#v${KIT_VERSION}`)
   assert.equal(pkg.scripts.release, 'release-kit release')
   assert.equal(pkg.scripts['release:check'], 'release-kit check && npm run lint')
-  assert.ok(!existsSync(join(repo, 'scripts/release-kit')), 'the copied scripts are gone')
-  assert.equal(JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8')).workflows, 'package')
+  assert.deepEqual(JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8')), { versionFiles: [], level: 'release' })
   const commits = readFileSync(join(repo, '.github/workflows/commits.yml'), 'utf8')
   assert.match(commits, new RegExp(`uses: n8watkins/release-kit/\\.github/workflows/commits\\.yml@v${KIT_VERSION.replaceAll('.', '\\.')}$`, 'm'))
   const dependabot = readFileSync(join(repo, '.github/dependabot.yml'), 'utf8')
@@ -281,23 +206,15 @@ test('package mode (the default): the kit is a dev dependency, run from node_mod
   const check = spawnSync('node', ['node_modules/.bin/release-kit', 'check'], { cwd: repo, encoding: 'utf8', env: { ...process.env, RELEASE_KIT_OFFLINE: '1' } })
   assert.equal(check.status, 0)
   assert.match(check.stderr, /commits\.yml calls release-kit v0\.0\.1, but .* is installed/)
-
-  // --vendored switches back: scripts copied, the dependency and the check dropped.
-  quiet(KIT, 'node', ['apply.mjs', repo, '--vendored'])
-  const back = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'))
-  assert.equal(back.devDependencies['release-kit'], undefined)
-  assert.equal(back.scripts.release, 'node scripts/release-kit/release.mjs')
-  assert.equal(back.scripts['release:check'], 'npm run lint')
-  assert.ok(existsSync(join(repo, 'scripts/release-kit/release.mjs')))
 })
 
-test("package mode: the kit's own .githooks isn't mistaken for another hook manager, and dependabot.yml must cover the root", async () => {
+test("the kit's own .githooks isn't mistaken for another hook manager, and dependabot.yml must cover the root", async () => {
   const { makeRepo, tmp, run: quiet } = await import('./helpers.mjs')
   const repo = makeRepo(tmp('apply-rerun'))
-  writeFileSync(join(repo, '.release.json'), JSON.stringify({ versionFiles: [], workflows: 'vendored' }))
+  writeFileSync(join(repo, '.release.json'), JSON.stringify({ versionFiles: [] }))
   quiet(KIT, 'node', ['apply.mjs', repo])
-  // Re-applying (now in package mode) with core.hooksPath already .githooks rewrites the hook.
-  const out = quiet(KIT, 'node', ['apply.mjs', repo, '--package'])
+  // Re-applying with core.hooksPath already .githooks rewrites the hook.
+  const out = quiet(KIT, 'node', ['apply.mjs', repo])
   assert.doesNotMatch(out, /has its own hooks/)
   assert.match(readFileSync(join(repo, '.githooks/commit-msg'), 'utf8'), /node_modules\/\.bin\/release-kit/)
 
@@ -308,7 +225,7 @@ test("package mode: the kit's own .githooks isn't mistaken for another hook mana
   assert.doesNotMatch(quiet(KIT, 'node', ['apply.mjs', repo]), /dependabot\.yml has no/)
 })
 
-test('package mode allows the kit as a git dependency in .npmrc (npm 12), and keeps what the repo set', async () => {
+test('apply allows the kit as a git dependency in .npmrc (npm 12), and keeps what the repo set', async () => {
   const { makeRepo, tmp, run: quiet } = await import('./helpers.mjs')
   const npmrc = (repo) => readFileSync(join(repo, '.npmrc'), 'utf8')
   const note = '# release-kit: npm 12 installs git dependencies (the kit is one) only when allowed.\nallow-git=root\n'
@@ -318,16 +235,11 @@ test('package mode allows the kit as a git dependency in .npmrc (npm 12), and ke
   assert.equal(npmrc(fresh), note)
   quiet(KIT, 'node', ['apply.mjs', fresh])
   assert.equal(npmrc(fresh), note, 're-applying adds nothing')
-  // Copied scripts need no git dependency, so switching modes takes the line back out.
-  quiet(KIT, 'node', ['apply.mjs', fresh, '--vendored'])
-  assert.ok(!existsSync(join(fresh, '.npmrc')))
 
   const own = makeRepo(tmp('npmrc-own'))
   writeFileSync(join(own, '.npmrc'), 'engine-strict=true')
   quiet(KIT, 'node', ['apply.mjs', own])
   assert.equal(npmrc(own), `engine-strict=true\n${note}`)
-  quiet(KIT, 'node', ['apply.mjs', own, '--reusable'])
-  assert.equal(npmrc(own), 'engine-strict=true\n')
 
   const none = makeRepo(tmp('npmrc-none'))
   writeFileSync(join(none, '.npmrc'), 'allow-git=none\nsave-exact=true\n')
@@ -383,10 +295,10 @@ test('commits.yml checks pushes to the branches releases are cut from, and check
   const workflow = () => readFileSync(join(repo, '.github/workflows/commits.yml'), 'utf8')
   const check = () => spawnSync('node', [join(KIT, 'bin/release-kit.mjs'), 'check'], { cwd: repo, encoding: 'utf8', env: { ...process.env, RELEASE_KIT_OFFLINE: '1' } })
 
-  quiet(KIT, 'node', ['apply.mjs', repo, '--reusable'])
+  quiet(KIT, 'node', ['apply.mjs', repo])
   assert.match(workflow(), /^ {4}branches: \[main, master\]$/m, 'without branches, main and master as before')
 
-  writeFileSync(join(repo, '.release.json'), JSON.stringify({ versionFiles: [], workflows: 'reusable', branches: ['master', 'review/app-v0.3.81', "hot*fix's"] }))
+  writeFileSync(join(repo, '.release.json'), JSON.stringify({ versionFiles: [], branches: ['master', 'review/app-v0.3.81', "hot*fix's"] }))
   const stale = check()
   assert.equal(stale.status, 0)
   assert.match(stale.stderr, /commits\.yml doesn't check pushes to review\/app-v0\.3\.81, hot\*fix's, a branch releases are cut from/)
@@ -394,15 +306,12 @@ test('commits.yml checks pushes to the branches releases are cut from, and check
   quiet(KIT, 'node', ['apply.mjs', repo])
   assert.match(workflow(), /^ {4}branches: \[main, master, review\/app-v0\.3\.81, 'hot\\\*fix''s'\]$/m)
   assert.doesNotMatch(check().stderr, /doesn't check pushes/)
-
-  quiet(KIT, 'node', ['apply.mjs', repo, '--vendored'])
-  assert.match(workflow(), /^ {4}branches: \[main, master, review\/app-v0\.3\.81, 'hot\\\*fix''s'\]$/m, 'the vendored copy too')
 })
 
 /** The dependabot.yml entries under updates:, as their text. */
 const dependabotEntries = (text) => text.split(/^updates:$/m)[1].split(/\n(?= {2}- package-ecosystem:)/).filter((e) => e.trim())
 
-test('package mode groups a kit release into one Dependabot PR, and upgrades the dependabot.yml an older kit wrote', async () => {
+test('a kit release is grouped into one Dependabot PR, and upgrades the dependabot.yml an older kit wrote', async () => {
   const { makeRepo, tmp, run: quiet } = await import('./helpers.mjs')
   const repo = makeRepo(tmp('dependabot'))
   const path = join(repo, '.github/dependabot.yml')
@@ -573,7 +482,7 @@ test('the dependabot.yml apply writes is valid YAML that matches the Dependabot 
   assert.notEqual(spawnSync('check-jsonschema', ['--builtin-schema', 'vendor.dependabot', '.github/dependabot.yml'], { cwd: repo, encoding: 'utf8' }).status, 0)
 })
 
-test('the Release and train jobs run only in the upstream repo, named from .release.json or the remotes, on every rerun', async () => {
+test('the Release job runs only in the upstream repo, named from .release.json or the remotes, on every rerun', async () => {
   const { makeRepo, tmp, run: quiet } = await import('./helpers.mjs')
   const repo = makeRepo(tmp('fork-guard'))
   const workflow = (name) => readFileSync(join(repo, '.github/workflows', name), 'utf8')
@@ -581,7 +490,7 @@ test('the Release and train jobs run only in the upstream repo, named from .rele
   const guard = (slug) => new RegExp(`^ {4}if: github\\.repository == '${slug}' # release-kit: fork guard$`, 'm')
 
   // No GitHub remote: the jobs skip any fork instead, and apply says how to name the repo.
-  assert.match(quiet(KIT, 'node', ['apply.mjs', repo, '--train']), /could not tell which GitHub repo this is/)
+  assert.match(quiet(KIT, 'node', ['apply.mjs', repo]), /could not tell which GitHub repo this is/)
   assert.match(workflow('release.yml'), /^ {4}if: \$\{\{ !github\.event\.repository\.fork \}\} # release-kit: fork guard$/m)
   assert.equal(config().repository, undefined)
 
@@ -589,7 +498,7 @@ test('the Release and train jobs run only in the upstream repo, named from .rele
   run(repo, 'git', ['remote', 'add', 'origin', 'git@github.com:forker/app.git'])
   run(repo, 'git', ['remote', 'add', 'upstream', 'https://github.com/acme/app.git'])
   quiet(KIT, 'node', ['apply.mjs', repo])
-  for (const name of ['release.yml', 'release-train.yml']) assert.match(workflow(name), guard('acme/app'), name)
+  assert.match(workflow('release.yml'), guard('acme/app'))
   assert.equal(config().repository, 'acme/app')
   // Rerunning apply (which rewrites the workflows) keeps the guard, even with the remotes gone.
   run(repo, 'git', ['remote', 'remove', 'upstream'])
@@ -598,12 +507,6 @@ test('the Release and train jobs run only in the upstream repo, named from .rele
   quiet(KIT, 'node', ['apply.mjs', repo])
   assert.match(workflow('release.yml'), guard('acme/app'))
 
-  // The vendored copies carry it on the first job, which every other job needs.
-  quiet(KIT, 'node', ['apply.mjs', repo, '--vendored'])
-  assert.match(workflow('release.yml'), new RegExp(`  verify:\\n    name: Verify and build\\n(?:    #.*\\n)*${guard('acme/app').source.slice(1, -1)}`))
-  assert.match(workflow('release-train.yml'), new RegExp(`  plan:\\n    name: Anything to release\\?\\n(?:    #.*\\n)*${guard('acme/app').source.slice(1, -1)}`))
-  assert.match(workflow('release.yml'), /  publish:\n[\s\S]*needs: verify/)
-
   // --repository renames it; a malformed name is refused.
   quiet(KIT, 'node', ['apply.mjs', repo, '--repository', 'acme/renamed'])
   assert.match(workflow('release.yml'), guard('acme/renamed'))
@@ -611,21 +514,16 @@ test('the Release and train jobs run only in the upstream repo, named from .rele
   assert.notEqual(attempt(KIT, 'node', ['apply.mjs', repo, '--repository', "a/b' || true"]).status, 0)
 })
 
-test("the kit's own workflows skip forks without naming a repo, so callers anywhere still run them", () => {
-  for (const [file, job] of [['template/.github/workflows/release.yml', 'verify'], ['template/.github/workflows/release-train.yml', 'plan']]) {
-    const text = readFileSync(join(KIT, file), 'utf8')
-    assert.match(text, new RegExp(`^  ${job}:\\n(?: {4}.*\\n)*? {4}if: \\$\\{\\{ !github\\.event\\.repository\\.fork \\}\\} # release-kit: fork guard$`, 'm'), file)
-  }
-  for (const file of ['reusable/release.yml', 'reusable/release-train.yml']) {
-    assert.match(readFileSync(join(KIT, file), 'utf8'), /^ {4}if: github\.repository == 'UPSTREAM_REPO' # release-kit: fork guard$/m, file)
-  }
+test("the kit's own Release workflow skips forks without naming a repo, so callers anywhere still run it", () => {
+  assert.match(readFileSync(join(KIT, '.github/workflows/release.yml'), 'utf8'), /^ {2}verify:\n(?: {4}.*\n)*? {4}if: \$\{\{ !github\.event\.repository\.fork \}\} # release-kit: fork guard$/m)
+  assert.match(readFileSync(join(KIT, 'reusable/release.yml'), 'utf8'), /^ {4}if: github\.repository == 'UPSTREAM_REPO' # release-kit: fork guard$/m)
 })
 
 test('check warns about files an older apply wrote without the fork guard or the Dependabot cooldown exemption', async () => {
   const { makeRepo, tmp, run: quiet } = await import('./helpers.mjs')
   const repo = makeRepo(tmp('apply-stale'))
   const check = () => spawnSync('node', [join(KIT, 'bin/release-kit.mjs'), 'check'], { cwd: repo, encoding: 'utf8', env: { ...process.env, RELEASE_KIT_OFFLINE: '1' } }).stderr
-  quiet(KIT, 'node', ['apply.mjs', repo, '--train'])
+  quiet(KIT, 'node', ['apply.mjs', repo])
   assert.doesNotMatch(check(), /fork guard|cooldown/)
   // What kit 2.2.0 wrote.
   writeFileSync(join(repo, '.github/workflows/release.yml'), '# release-kit (reusable): an older caller.\nname: Release\njobs:\n  release:\n    uses: n8watkins/release-kit/.github/workflows/release.yml@v2.2.0\n')
@@ -640,7 +538,6 @@ test('check warns about files an older apply wrote without the fork guard or the
   const allowed = check()
   assert.match(allowed, /dependabot\.yml allows only the kit, so Dependabot opens no security updates and no updates for any other dependency: rerun npx release-kit apply \./)
   assert.doesNotMatch(allowed, /rejected by Dependabot|cooldown/)
-  assert.doesNotMatch(stale, /release-train\.yml has no fork guard/)
   quiet(KIT, 'node', ['apply.mjs', repo])
   assert.doesNotMatch(check(), /fork guard|cooldown/)
   // A repo's own release.yml (scribe's Tauri build) that runs the kit is the
@@ -651,7 +548,7 @@ test('check warns about files an older apply wrote without the fork guard or the
 
 test('apply installs the pre-push guard beside the commit-msg hook, and keeps a pre-push hook of the repo\'s own', async () => {
   const { makeRepo, tmp, run: quiet, attempt: tryIt } = await import('./helpers.mjs')
-  // .githooks, package mode: the kit from node_modules, with a fallback before npm install.
+  // .githooks: the kit from node_modules, with a fallback before npm install.
   const repo = makeRepo(tmp('apply-guard'))
   quiet(KIT, 'node', ['apply.mjs', repo])
   const hook = readFileSync(join(repo, '.githooks/pre-push'), 'utf8')
@@ -678,7 +575,7 @@ test('apply installs the pre-push guard beside the commit-msg hook, and keeps a 
   const own = makeRepo(tmp('apply-guard-own'))
   mkdirSync(join(own, '.githooks'))
   writeFileSync(join(own, '.githooks/pre-push'), '#!/bin/sh\nnpm test\n')
-  assert.match(quiet(KIT, 'node', ['apply.mjs', own, '--vendored']), /\.githooks\/pre-push is the repo's own, so the kit's pre-push hook is not installed: add {2}node scripts\/release-kit\/guard\.mjs "\$@" {2}to it/)
+  assert.match(quiet(KIT, 'node', ['apply.mjs', own]), /\.githooks\/pre-push is the repo's own, so the kit's pre-push hook is not installed: add {2}npx --no-install release-kit pre-push "\$@" {2}to it/)
   assert.equal(readFileSync(join(own, '.githooks/pre-push'), 'utf8'), '#!/bin/sh\nnpm test\n')
   assert.ok(existsSync(join(own, '.githooks/commit-msg')))
 })
@@ -720,10 +617,6 @@ test('visibility: a private repo scans weekly only, every repo gets auto-merge, 
   assert.match(workflow('security.yml'), /pull-requests: true # release-kit: security on pull requests/)
   assert.match(workflow('direct-push.yml'), /branches: \[main, master, review\/v1\]/)
   assert.match(workflow('direct-push.yml'), /branches: "review\/v1" # release-kit: branches/)
-  // Vendored: the same settings in the full copies.
-  quiet(KIT, 'node', ['apply.mjs', repo, '--vendored'], { RELEASE_KIT_OFFLINE: '1' })
-  assert.match(workflow('security.yml'), /\(inputs\.pull-requests \|\| 'true'\) == 'true'/)
-  assert.match(workflow('direct-push.yml'), /format\(',main,master,review\/v1,\{0\},'/)
   assert.match(tryIt(KIT, 'node', ['apply.mjs', repo, '--visibility', 'secret']).stderr, /--visibility takes public or private, not "secret"/)
   // "autoMerge": false: apply doesn't write it.
   rmSync(join(repo, '.github/workflows/auto-merge.yml'))
@@ -758,12 +651,6 @@ test("the repo's own workflows that call the kit move to the installed version, 
   assert.equal(after, ci.replace('changes.yml@v2.6.0\n', `changes.yml@v${KIT_VERSION}\n`))
   assert.ok(report.files.changed.includes('.github/workflows/ci.yml'))
   assert.ok(report.done.includes(`.github/workflows/ci.yml: calls the kit at v${KIT_VERSION}`))
-  // Vendored mode calls no reusable workflow, so it leaves the pins alone.
-  const vendored = makeRepo(tmp('apply-own-pins-vendored'))
-  mkdirSync(join(vendored, '.github/workflows'), { recursive: true })
-  writeFileSync(join(vendored, '.github/workflows/ci.yml'), ci)
-  quiet(KIT, 'node', ['apply.mjs', vendored, '--vendored'])
-  assert.equal(readFileSync(join(vendored, '.github/workflows/ci.yml'), 'utf8'), ci)
 })
 
 test('a repo formatted its own way (four-space package.json and workflows, blank lines in AGENTS.md) is read right and shows no drift', () => {

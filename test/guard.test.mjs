@@ -127,6 +127,10 @@ test('end to end: npm run release -- --push goes through the guard; a hand-made 
   const { repo, remoteMain } = setup()
   commit(repo, 'feat: something new')
   commit(repo, 'fix: a user-facing fix')
+  // What the release gate needs in its clean clone.
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'demo', version: '1.0.0', scripts: { 'release:check': 'echo ok' } }, null, 2))
+  writeFileSync(join(repo, 'package-lock.json'), JSON.stringify({ name: 'demo', version: '1.0.0', lockfileVersion: 3, packages: { '': { name: 'demo', version: '1.0.0' } } }, null, 2))
+  commit(repo, 'chore: lock')
   // Merged through pull requests, as far as the remote knows.
   run(repo, 'git', ['push', '-q', '--no-verify', 'origin', 'main'])
 

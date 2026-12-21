@@ -14,7 +14,7 @@ How every n8builds project names commits, numbers versions and publishes release
 Scribe's release pipeline (`n8watkins/scribe`, `.github/workflows/release.yml`) was the reference.
 What it does well, and the standard keeps:
 
-1. A `v*` tag push is the only trigger, so a release is always a deliberate act.
+1. A `v*` tag push is the only thing that publishes, so a release is always a deliberate act.
 2. Before anything ships, the tag must equal the version in every version file (Scribe checks package.json, tauri.conf.json and Cargo.toml).
 3. The full checks (audit, lint, tests, build) run again on the tagged commit.
 4. Shipped files get SHA-256 checksums, and after upload the release is downloaded and checked against them.
@@ -28,13 +28,21 @@ What the standard changes:
 - **Generic, not per-app.** Scribe's build steps (Rust, Vulkan, MSI installers, smoke installs) are Scribe's. The standard keeps the shape and moves the app-specific part behind two npm scripts: `release:check` and the optional `release:artifacts`. Scribe keeps its own workflow; it already meets the standard.
 - **Enforced at commit time.** A `commit-msg` hook and a CI check, so the history is clean before release time, not cleaned up at it.
 - **Baselines for adoption.** Repos with years of untagged history start from a baseline tag, so the first release lists only new work.
-- **An optional release train.** A repo that deploys every merge still needs someone to remember to release. The train releases on a schedule, but only when there is something to tell a user about.
+- **Proven before it is tagged.** Ten tags in five repos had no GitHub Release, because their Release run failed after the tag was public: a lock file npm 10 refused, a library the runner lacked, a path that existed on one PC. The release commit now passes a clean install and every check on GitHub's runner first.
+- **Two levels.** Versions and notes are worth their upkeep for something people install. A website that deploys every merge gets the checks and no releases.
+
+## Levels
+
+- **release**: apps, extensions, command-line tools and libraries. Everything below applies.
+- **light**: websites and experiments. The commit rules, the secret scan, dependency updates with auto-merge, and the direct push safeguards apply; versions, tags, release notes and the weekly OSV scan don't.
+- `.release.json` `level` says which; `npx release-kit apply . --level <level>` moves a repo either way, and never deletes a file the repo changed.
 
 ## The rules
 
 ### Commits
 
 - Conventional Commits: `type(scope): subject`, header of 100 characters or fewer (a longer one is a warning, never a failure; a wrong type or format fails).
+- In a repo that allows only squash merges, CI checks a pull request by its title alone: that is the only message that reaches main.
 - Types: `feat`, `fix`, `perf`, `security` (these reach the release notes), and `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `style`, `revert`.
 - `feat` and `fix` only for changes a user would notice. They are the public record.
 - Subjects that reach the notes are written as patch notes, for users, not developers. A `Release-note:` body line rewords one for the notes, and `Release-note: skip` keeps one out.
@@ -49,46 +57,30 @@ What the standard changes:
 - The bump comes from the commits unless forced: breaking means major, a feature means minor, otherwise patch.
 - Before 1.0 (a `0.y.z` version) a breaking change bumps the minor version instead (0.13.0 to 0.14.0), a feature bumps minor and anything else patch.
   SemVer allows anything to change in `0.y.z`, and most of these projects live there for a long time, so one `feat!` must not declare them stable.
-- 1.0.0 means ready for people who aren't the author, so it is never reached on its own: an explicit `major` bump or a `1.x` version from `0.y.z` is refused unless the release says `--stable` (`npm run release -- --stable` cuts 1.0.0), or `.release.json` says `"stable": true`, which turns plain SemVer on (the train then follows it too).
+- 1.0.0 means ready for people who aren't the author, so it is never reached on its own: an explicit `major` bump or a `1.x` version from `0.y.z` is refused unless the release says `--stable` (`npm run release -- --stable` cuts 1.0.0), or `.release.json` says `"stable": true`, which turns plain SemVer on.
 
 ### Releases
 
-- `npm run release -- --push` from a clean main that isn't behind origin: `release:check`, bump, changelog section, `chore(release): vX.Y.Z` commit, annotated tag, one atomic push of the branch and the tag. A rejected push undoes the commit and the tag.
-- A release, and a baseline tag, write only after a yes: at a terminal the command shows the version and the notes and asks; with no terminal it stops unless `--yes` is passed (the release train passes it). `--dry-run` never asks.
+- `npm run release -- --push` from a clean main that isn't behind origin: `release:check`, bump, changelog section, `chore(release): vX.Y.Z` commit, the gate below, annotated tag, one atomic push of the branch and the tag. A rejected push undoes the commit and the tag.
+- The gate: before anything public, the exact release commit goes to a `release/vX.Y.Z` branch, where the Release workflow does a clean install and every check without publishing. Only a pass lets the tag out; anything else, a run that never starts included, undoes the release. Where GitHub can't run it, a fresh clone on the releasing machine does. It has no off switch.
+- A release, and a baseline tag, write only after a yes: at a terminal the command shows the version and the notes and asks; with no terminal it stops unless `--yes` is passed. `--dry-run` never asks.
 - Changelog dates are in the repo's `.release.json` `timeZone` (the machine's zone if unset).
 - The tag runs the Release workflow: version check, `npm run release:check`, optional artifacts with checksums, GitHub Release with the notes the release wrote into the tag (the same section as `CHANGELOG.md`), download-and-verify.
 - The same release is written to `releases.json` as data (version, date, tag, structured notes with type, PR and breaking flags), in the release commit, and attached to the GitHub Release; the format is versioned by `schema/releases.v1.json`, so the build log reads it instead of scraping the notes.
 - `--summary "<text>"` opens a release with a line in the releaser's words, and `.release.json` `notes` sets how the notes read (the default reads New, Fixed, Faster, Safer with no scopes; `"style": "classic"` keeps commit-type headings and scopes).
-- Release branches and tags are protected by `npx release-kit protect`: the default branch (and the other release branches) takes changes only through pull requests whose CI checks pass, and a `vX.Y.Z` tag is never deleted or moved. Nobody bypasses the branch rules, so `npm run release -- --push` releases through a pull request there and tags the merged commit; only the release train's deploy key may push directly, after its checks pass.
-- A fork never publishes: the Release and train jobs run only in the repo named in `.release.json` `repository`.
+- Release branches and tags are protected by `npx release-kit protect`: the default branch (and the other release branches) takes changes only through pull requests whose CI checks pass, and a `vX.Y.Z` tag is never deleted or moved. Nobody bypasses the branch rules, so `npm run release -- --push` releases through a pull request there and tags the merged commit.
+- A fork never publishes: the Release job runs only in the repo named in `.release.json` `repository`.
 - A failed Release run is retried with "Re-run failed jobs" (or "Run workflow" with the tag as input); publishing is idempotent, so a release a failed run created is finished, not duplicated. A pushed tag is never moved or re-pushed.
 - Release when something worth telling a user about has landed.
 - The previous release is the highest `vX.Y.Z` tag on the branch's history. Other tags (`v2.0.0-beta`, `vnext`) are ignored, and a version tag that isn't on the branch (moved, or made elsewhere) stops the release.
 
-### The release train (opt-in)
-
-Repos that ship continuously (a website deploying every merge) turn it on with `apply.mjs --train`.
-
-- It runs on a schedule (default Mondays 16:00 UTC, set per repo in `.release.json`) and from "Run workflow".
-- It releases only when a `feat`, `fix`, `perf`, `security` or `revert:` commit, or a breaking change, has landed since the last tag, with the bump those commits call for. A quiet week releases nothing.
-- From "Run workflow" a bump can be forced, and a dry run shows the plan and the notes.
-- It runs `release:check` on the exact commit before tagging it, so a red main is never released.
-- It never guesses: no release tag yet, a moved tag or a `package.json` that doesn't match the last tag stops it.
-- GitHub doesn't start workflows from pushes made with a workflow's own token. So the train, as `github-actions[bot]`, pushes its release commit to a temporary branch, starts the workflows listed in `.release.json` `train.checks` there with `workflow_dispatch` (the one trigger that token may use) and waits for them, then pushes `main` and the tag together and makes sure the Release workflow runs on the tag. The full CI runs on exactly what is released.
-- Branch protection doesn't count those `workflow_dispatch` checks, so a protected `main` gets a ruleset that one deploy key may bypass, and the train pushes with that key (`RELEASE_TRAIN_KEY`, set up by `npx release-kit protect`). The train still pushes only after `train.checks` pass. The key's secret lives in the `release-train` environment, which only runs on the default branch may use, never in the repository's secrets, which a workflow on any branch can read; protect and `release-kit check` name any other deploy key that can write, since the bypass covers it too.
-- The train runs only on a schedule or by hand, so nothing it pushes starts it again. The commit check skips bot commits anyway.
-- If main moves while it runs, or a check fails, nothing is released.
-
 ### Workflows
 
-- Third-party actions pinned to commit SHAs; every workflow reads by default, and only the jobs that publish, push or start a workflow get `contents: write` or `actions: write`.
+- Third-party actions pinned to commit SHAs; every workflow reads by default, and only the jobs that publish or merge get `contents: write`.
 - Tag names, branch names and commit messages reach a shell only through environment variables, and a tag only after it is checked to be a plain `vX.Y.Z`.
-- Three ways to carry them, chosen per repo and kept on upgrade (`.release.json` `workflows`):
-  - **Package** (the default): the kit is a dev dependency pinned to a release tag, run from `node_modules`, and the repo's workflows are short callers of the kit's workflows at the same tag. Dependabot opens the update PRs when the kit releases.
-  - **Reusable** (`apply.mjs --reusable`): the repo's workflows are short callers of `n8watkins/release-kit/.github/workflows/<file>.yml@vX.Y.Z`, and the scripts are copied into `scripts/release-kit/` for the local hook and `npm run release`. The steps and the scripts the workflows run come from the kit at that exact ref, so an upgrade is a one-line change per workflow. Pin a commit SHA instead of a tag with `--kit-ref <sha>`.
-  - **Vendored** (`apply.mjs --vendored`): the full workflows and scripts are copied into the repo. Nothing outside the repo runs.
+- The kit is a dev dependency pinned to a release tag, run from `node_modules`, and the repo's workflows are short callers of the kit's workflows at the same tag. Dependabot opens the update pull requests when the kit releases. Pin a commit SHA instead of a tag with `--kit-ref <sha>`.
 - The workflows use the Node version in `.release.json` `node`, else `.nvmrc` or `.node-version`, else 22.
-- Protected branches (the default branch and the release branches) take changes only through pull requests, and release tags never move: rulesets enforce it where GitHub offers them, and everywhere a pre-push guard stops it locally and the Direct push alarm reports it afterwards (see [docs/PRIVATE_REPOS.md](docs/PRIVATE_REPOS.md)).
+- Protected branches (the default branch and the release branches) take changes only through pull requests, and release tags never move: rulesets enforce it where GitHub offers them, and everywhere a pre-push guard stops it locally. The Direct push alarm reports it afterwards in a repo whose rules let a direct push through; where the rules refuse it, the alarm has nothing to do and isn't installed (see [docs/PRIVATE_REPOS.md](docs/PRIVATE_REPOS.md)).
 - A private repo skips work that costs runner minutes without protecting anything (`.release.json` `visibility`).
 
 ### What each repo provides
@@ -101,13 +93,16 @@ Repos that ship continuously (a website deploying every merge) turn it on with `
 ## Adopting it in a repo
 
 See README.md.
-In short: `node apply.mjs <repo>` (add `--train` for scheduled releases), `npm install`, commit, `npm run release -- --baseline`, push the tag.
-Every repo installs the kit as a dev dependency pinned to a release tag (package mode), and its workflows call the kit's at the same tag.
+In short: `node apply.mjs <repo>` (add `--level light` for a website or an experiment, which needs no baseline), `npm install`, commit, `npm run release -- --baseline`, push the tag.
+Every repo installs the kit as a dev dependency pinned to a release tag, and its workflows call the kit's at the same tag.
 
 ## Changing the standard
 
+The standard is frozen since v3.0.0: fixes and upkeep only ([docs/ROADMAP.md](docs/ROADMAP.md#the-freeze)).
+
 Edit this kit, run its tests (`npm test`) and release it with `npm run release`.
+Removing something an adopter uses, or making apply delete a file, is a major version: majors wait for a person in every repo instead of merging on their own.
 Dependabot then opens one grouped update PR in every repo (the dev dependency and the workflow pins together), and each repo's CI tests the new kit before it is merged.
 `npm run release:check` warns in any repo still behind the newest kit.
 When a release changes what `apply.mjs` writes, re-run `npx release-kit apply .` in each repo once the update lands.
-The kit's own `.github/workflows/` are the shipped workflows (the train without a schedule), because reusable-mode repos call them there; a test fails if they drift.
+The kit's own `.github/workflows/` are the workflows every repo calls, so a workflow, an input or a secret an older caller names stays there, as a stub if need be, until no repo pins a version that calls it.

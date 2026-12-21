@@ -14,6 +14,38 @@ A release can change two things in a repo that uses the kit:
 Dependabot can change a version, not add or rewrite a file.
 So `release:check` and CI tell you when a release added or changed a file (steps 4 to 6 below).
 
+## Upgrading to 3.0.0
+
+A major version: it removes things repos use, and apply deletes files, so Dependabot's pull request for it waits for a person in every repo.
+
+**Until apply runs**, a repo that merges the version update keeps working: every workflow its old callers name is still there, and an old `release-train.yml` calls a stub that releases nothing, says so and passes.
+Its releases are checked in a fresh clone on the releasing machine until the new `release.yml` arrives.
+
+**Then run apply once**, naming the level the first time:
+
+```bash
+npx release-kit apply .                 # an app, extension, command-line tool or library
+npx release-kit apply . --level light   # a website or an experiment
+npm install
+git diff
+```
+
+| What changes | What apply does |
+|---|---|
+| The release train is gone | Deletes `release-train.yml` and `.release.json` `train`. Cut releases with `npm run release -- --push`. The deploy key, the `release-train` environment and the `RELEASE_TRAIN_KEY` secret on GitHub are yours to delete: `npx release-kit protect --dry-run` lists them with the commands, and `protect` drops the key's bypass. |
+| A tag is pushed only after a clean install and every check | Writes a `release.yml` that also runs on `release/vX.Y.Z` branches. A `release.yml` of your own is left alone: see [RELEASING.md](../template/RELEASING.md#a-release-workflow-of-your-own). |
+| Levels | Saves `"level": "release"`, or takes the release and security scan files away with `--level light`. |
+| The Direct push alarm only where it is needed | Asks GitHub, and deletes `direct-push.yml` when the branch rules refuse direct pushes from everyone. When it can't tell, the alarm stays. |
+| A long commit message or title only warns | Nothing. If a branch rule or a script of yours counted on the failure, it no longer comes. |
+| Only the title is checked where only squash merges are allowed | Sets `"squashOnly": true` when GitHub allows nothing else. A `squash-only: true` you wrote in `commits.yml` moves to `.release.json`. |
+| One way to install | Moves a repo in reusable or vendored mode to the dev dependency, and leaves its `scripts/release-kit/` folder for you to delete. |
+| Retired options | `--train`, `--schedule`, `--train-checks`, `--no-train`, `--package`, `--reusable` and `--vendored` stop with a line saying what to do instead. `release-kit train`, `npm run release -- --plan` and `protect --rotate-key` are gone. |
+
+apply never deletes a file you changed: it compares the file with every version the kit ever wrote, keeps one that differs, and names it.
+A schedule, a branch list or the repo's name in it doesn't count as a change.
+
+**To go back**, revert the pull request that applied it (and the version update, if you want 2.x), then `npm install`.
+
 ## How an update reaches a repo
 
 1. **Dependabot opens one pull request per kit release.**
@@ -38,7 +70,7 @@ So `release:check` and CI tell you when a release added or changed a file (steps
    It also moves the version tag in the repo's own workflows that call one of the kit's (a `ci.yml` calling `changes.yml`, say), as Dependabot's kit update does; a pin to a commit SHA stays.
    Commit the result through a pull request.
 4. **`npm run release:check` warns when a repo is behind.**
-   In package mode it starts with `release-kit check`, which warns (and never fails) when:
+   It starts with `release-kit check`, which warns (and never fails) when:
    - the installed kit is older than the newest release tag;
    - a workflow pins a different kit version than the one installed;
    - the files differ from what apply writes at the installed version: "release-kit vX.Y.Z adds or changes N files; run npx release-kit apply .", with each file;

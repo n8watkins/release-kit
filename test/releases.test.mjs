@@ -8,10 +8,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addReleases, documentProblems, emptyDocument, releaseEntry, releasesConfig, renderFeed, SCHEMA_URL } from '../template/scripts/release-kit/releases.mjs'
 import { releaseCommitProblem } from '../template/scripts/release-kit/guard.mjs'
-import { KIT, attempt, commit, makeRepo, run, tmp } from './helpers.mjs'
+import { KIT, SCRIPTS, adopt, attempt, commit, makeRepo, run, tmp } from './helpers.mjs'
 
 const SCHEMA = JSON.parse(readFileSync(join(KIT, 'schema/releases.v1.json'), 'utf8'))
-const SCRIPTS = 'scripts/release-kit'
 
 /**
  * The part of JSON Schema 2020-12 that schema/releases.v1.json uses (type,
@@ -128,7 +127,7 @@ test('the feed is Atom, made only from the data, so the same releases.json alway
 
 test('a release writes releases.json (and the feed) into its commit, newest first, and the guard accepts that commit', () => {
   const repo = makeRepo(tmp('releases'), { version: '0.4.0' })
-  run(KIT, 'node', ['apply.mjs', repo, '--vendored'])
+  adopt(repo)
   run(repo, 'git', ['remote', 'add', 'origin', 'https://github.com/o/r.git'])
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'chore: adopt release-kit'])
@@ -139,7 +138,7 @@ test('a release writes releases.json (and the feed) into its commit, newest firs
   assert.match(run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--dry-run']), /releases\.json gets v0\.5\.0/)
   assert.ok(!existsSync(join(repo, 'releases.json')), 'a dry run writes nothing')
   run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--summary', 'Dark mode.', '--yes'])
-  assert.deepEqual(run(repo, 'git', ['show', '--name-only', '--format=', 'HEAD']).trim().split('\n').sort(), ['CHANGELOG.md', 'package.json', 'releases.json'])
+  assert.deepEqual(run(repo, 'git', ['show', '--name-only', '--format=', 'HEAD']).trim().split('\n').sort(), ['CHANGELOG.md', 'package-lock.json', 'package.json', 'releases.json'])
   let doc = JSON.parse(readFileSync(join(repo, 'releases.json'), 'utf8'))
   assert.equal(doc.repository, 'o/r')
   assert.equal(doc.releases.length, 1)
@@ -163,7 +162,7 @@ test('a release writes releases.json (and the feed) into its commit, newest firs
   run(repo, 'git', ['commit', '-q', '-am', 'chore: a release feed'])
   commit(repo, 'fix: the popup remembers its tab')
   run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--yes'])
-  assert.deepEqual(run(repo, 'git', ['show', '--name-only', '--format=', 'HEAD']).trim().split('\n').sort(), ['CHANGELOG.md', 'package.json', 'releases.json', 'releases.xml'])
+  assert.deepEqual(run(repo, 'git', ['show', '--name-only', '--format=', 'HEAD']).trim().split('\n').sort(), ['CHANGELOG.md', 'package-lock.json', 'package.json', 'releases.json', 'releases.xml'])
   doc = JSON.parse(readFileSync(join(repo, 'releases.json'), 'utf8'))
   assert.deepEqual(doc.releases.map((r) => r.version), ['0.5.1', '0.5.0'])
   assert.deepEqual(validate(doc, SCHEMA), [])
@@ -184,12 +183,12 @@ test('a release writes releases.json (and the feed) into its commit, newest firs
   run(repo, 'git', ['commit', '-q', '-am', 'chore: no releases file'])
   commit(repo, 'fix: b')
   run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--yes'])
-  assert.deepEqual(run(repo, 'git', ['show', '--name-only', '--format=', 'HEAD']).trim().split('\n').sort(), ['CHANGELOG.md', 'package.json'])
+  assert.deepEqual(run(repo, 'git', ['show', '--name-only', '--format=', 'HEAD']).trim().split('\n').sort(), ['CHANGELOG.md', 'package-lock.json', 'package.json'])
 })
 
 test('a releases.json the kit can not read stops the release before anything changes', () => {
   const repo = makeRepo(tmp('releases-bad'), { version: '1.0.0' })
-  run(KIT, 'node', ['apply.mjs', repo, '--vendored'])
+  adopt(repo)
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'chore: adopt release-kit'])
   run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--baseline', '--yes'])
@@ -208,7 +207,7 @@ test('a releases.json the kit can not read stops the release before anything cha
 })
 
 test('the Release workflow attaches releases.json before the files are checksummed', () => {
-  const workflow = readFileSync(join(KIT, 'template/.github/workflows/release.yml'), 'utf8')
+  const workflow = readFileSync(join(KIT, '.github/workflows/release.yml'), 'utf8')
   const attach = workflow.indexOf('releases.mjs" --attach "$TAG" --dir release-artifacts')
   assert.ok(attach > 0)
   assert.ok(attach < workflow.indexOf('sha256sum -- *'), 'attached before SHA256SUMS.txt is written, so the checksums cover it')

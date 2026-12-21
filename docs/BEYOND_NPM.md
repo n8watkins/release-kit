@@ -1,5 +1,7 @@
 # Beyond npm
 
+**Not planned:** features are frozen since v3.0.0 ([ROADMAP.md](ROADMAP.md#the-freeze)); this stays as a design record.
+
 A design note, not built.
 Written 2026-11-09 after the owner asked why the kit only installs through npm, and whether each ecosystem should get its own install.
 
@@ -7,8 +9,7 @@ Written 2026-11-09 after the owner asked why the kit only installs through npm, 
 
 The kit's logic is plain Node with no dependencies, so "npm-only" is about packaging and a few hard-coded steps, not the code:
 
-- **Install and pin:** package mode adds `"release-kit": "github:n8watkins/release-kit#vX.Y.Z"` to `package.json`, runs from `node_modules`, and Dependabot's npm ecosystem moves the pin.
-  Reusable and vendored modes copy the scripts instead, but still need Node to run them.
+- **Install and pin:** apply adds `"release-kit": "github:n8watkins/release-kit#vX.Y.Z"` to `package.json`, runs from `node_modules`, and Dependabot's npm ecosystem moves the pin.
 - **The version's home:** `package.json` is always a version file; `.release.json` `versionFiles` adds `Cargo.toml`, `pyproject.toml` and others, but can't replace it.
 - **The checks:** the Release workflow runs `npm ci`, `npm run release:check` and `npm run release:artifacts`.
 - **The hooks:** turned on by the `prepare` script, which only npm runs.
@@ -48,12 +49,12 @@ Option B: one standalone CLI, installable with Homebrew, winget or curl, with th
 - It keeps one implementation and one version line, which is what makes the kit a standard rather than a family of tools.
 - It removes the real blocker, which is the hard-coded npm steps, not the install method: those become `.release.json` settings either way, and doing that first helps every option.
 - The binary is a packaging change over the existing scripts, not a rewrite, and it brings the signing and provenance work (roadmap items 1 and 2) into one release pipeline instead of several.
-- npm stays a first-class install: package mode keeps working, and the npm package becomes the first wrapper once it is on the registry (roadmap item 1).
+- npm stays a first-class install: the dev dependency keeps working, and the npm package becomes the first wrapper once it is on the registry (roadmap item 1).
 
 Suggested order, each step useful by itself:
 
 1. Make `package.json` optional: version source, check and artifact commands from `.release.json`; `npm ci` only when there is a `package.json`.
-   Rust and Python repos can then adopt in reusable or vendored mode with Node from the runner.
+   Rust and Python repos can then adopt with Node from the runner.
 2. Build and attach the binary in the kit's Release workflow, with checksums and attestations; publish the Homebrew formula, the winget manifest and the install script.
 3. Make the reusable workflows run the pinned binary instead of checking out the scripts.
 4. Add the wrappers: npm first (with roadmap item 1), then PyPI and crates.io when a repo in those ecosystems adopts the kit.

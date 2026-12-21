@@ -3,7 +3,7 @@
 # checks that each pushed commit came from a merged pull request and that the
 # push wasn't a force push; it also reports a moved or deleted release tag and
 # a deleted protected branch. The kit's own release commits (npm run release
-# -- --push and the release train) are recognized by their content and pass.
+# -- --push) are recognized by their content and pass.
 # A finding fails the run and opens or comments on one issue labeled
 # "release-kit: direct push" (see docs/PRIVATE_REPOS.md).
 #
@@ -12,7 +12,7 @@
 # Pushes made with a workflow's GITHUB_TOKEN start no workflow, so it never
 # sees those.
 #
-# Vendored into a repo by apply.mjs, or called from n8watkins/release-kit:
+# Other repos call it from here (reusable/ has the callers apply writes):
 #   uses: n8watkins/release-kit/.github/workflows/direct-push.yml@vX.Y.Z
 name: Direct push alarm
 

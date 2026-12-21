@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { KIT, makeRepo, run, tmp } from './helpers.mjs'
 
 const read = (path) => readFileSync(join(KIT, path), 'utf8')
-const commits = read('template/.github/workflows/commits.yml')
+const commits = read('.github/workflows/commits.yml')
 const job = commits.split(/^ {2}secrets:\n/m)[1]
 
 const R2 = '.r2.cloudflare' + 'storage.com'

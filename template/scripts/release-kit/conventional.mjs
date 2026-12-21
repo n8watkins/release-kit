@@ -151,29 +151,3 @@ export function suggestedBump(commits, { current, stable = false } = {}) {
   if (parsed.some((p) => p.type === 'feat')) return 'minor'
   return 'patch'
 }
-
-/** Commits that reach the release notes: a feature, fix, security or performance change, revert or breaking change by a person. */
-export function userFacing(commits) {
-  return commits.filter((c) => !isBot(c.author) && sectionFor(parse(c.message)))
-}
-
-/**
- * What the release train should do now. `bump` is "auto" (release only when
- * there are user-facing commits, with the bump they call for) or an explicit
- * patch, minor, major or x.y.z (release if there is any commit at all).
- * `stable` lets a 0.y.z repo reach 1.0.0 (see nextVersion).
- * Returns { release, reason, bump?, version? }.
- */
-export function planRelease({ current, commits, bump = 'auto', stable = false }) {
-  const count = (n) => `${n} commit${n === 1 ? '' : 's'}`
-  if (!commits.length) return { release: false, reason: 'no commits' }
-  if (bump === 'auto') {
-    const shown = userFacing(commits)
-    if (!shown.length) {
-      return { release: false, reason: `${count(commits.length)}, none user-facing (feat, fix, perf, security)` }
-    }
-    const kind = suggestedBump(commits, { current, stable })
-    return { release: true, reason: `${shown.length} user-facing of ${count(commits.length)}`, bump: kind, version: nextVersion(current, kind, { stable }) }
-  }
-  return { release: true, reason: `${bump} requested, ${count(commits.length)}`, bump, version: nextVersion(current, bump, { stable }) }
-}

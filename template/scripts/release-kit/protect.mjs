@@ -2,7 +2,7 @@
 // Protects a repo's release flow with two GitHub rulesets:
 //
 //   node scripts/release-kit/protect.mjs [--dry-run] [--checks "CI result,check / check"]
-//                                        [--admin-bypass] [--rotate-key] [--no-train-key]
+//                                        [--admin-bypass]
 //
 // Run it as a repo admin, in the repo, with the gh CLI signed in.
 //
@@ -31,24 +31,14 @@
 //                               release.mjs opens a release pull request, merges
 //                               it once its checks pass, and tags the merged
 //                               commit (see release.mjs).
-//   the release train           with a train in .release.json, a write deploy key
-//                               "release-kit train" may bypass the branch rules;
-//                               its private half is only in the secret
-//                               RELEASE_TRAIN_KEY of the GitHub environment
-//                               "release-train", which only runs on the default
-//                               branch may use, and the train pushes with it
-//                               only after train.checks pass on the release
-//                               commit. Made once; --rotate-key replaces it. A
-//                               key an older protect kept as a repository
-//                               secret, which a workflow on any branch can
-//                               read, moves into the environment: a new key,
-//                               then the repository secret is deleted.
-//                               GitHub lets every write deploy key bypass the
-//                               rules, so protect names any other one.
+//
+// The release train is retired (v3.0.0), and with it the one bypass: a write
+// deploy key. protect takes that bypass out of the ruleset, and names what is
+// left of the train (its deploy key, environment and secret) for a person to
+// delete; it deletes no key or secret itself.
 //
 // Classic branch protection on those branches is removed last (the rulesets
-// replace it, and a deploy key can't bypass it), so the branch is never
-// unprotected. Rulesets need a public repo, or GitHub Pro for a private one.
+// replace it), so the branch is never unprotected. Rulesets need a public repo, or GitHub Pro for a private one.
 //
 // A private repo on GitHub Free can't have them, so there protect sets up the
 // free safeguards instead (docs/PRIVATE_REPOS.md), and says what GitHub
@@ -62,20 +52,18 @@
 //   merge when green          update pull requests merge once every check
 //                             passed (.github/workflows/auto-merge.yml)
 //
-// In package mode it runs apply --visibility private to add whichever is
-// missing; a vendored repo is told the command.
+// It runs apply --visibility private to add whichever is missing.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkArgs } from './cli.mjs'
 import { MAX_OUTPUT, isMain } from './git.mjs'
 import { HOOK_MARKER } from './guard.mjs'
 
+// What the retired release train used, to name what is left of it.
 export const KEY_TITLE = 'release-kit train'
 export const SECRET = 'RELEASE_TRAIN_KEY'
-/** The environment that holds the train's key: only runs on the default branch get its secrets. */
 export const ENVIRONMENT = 'release-train'
 export const BRANCH_RULESET = 'release-kit: branches'
 export const TAG_RULESET = 'release-kit: release tags'
@@ -90,10 +78,9 @@ const LOOKBACK = 10
  * The ruleset for the default branch and `branches` (other release branches).
  *   checks        [{ context, integration_id? }]; no integration_id accepts the check from any app
  *   mergeMethods  the repo's allowed merge methods (merge, squash, rebase)
- *   deployKey     let the release train's deploy key through
  *   adminBypass   let repository admins through
  */
-export function branchRuleset({ branches = [], checks = [], mergeMethods = ['merge', 'squash', 'rebase'], deployKey = false, adminBypass = false } = {}) {
+export function branchRuleset({ branches = [], checks = [], mergeMethods = ['merge', 'squash', 'rebase'], adminBypass = false } = {}) {
   const rules = [
     { type: 'deletion' },
     { type: 'non_fast_forward' },
@@ -124,10 +111,7 @@ export function branchRuleset({ branches = [], checks = [], mergeMethods = ['mer
     target: 'branch',
     enforcement: 'active',
     conditions: { ref_name: { include: ['~DEFAULT_BRANCH', ...branches.map((b) => `refs/heads/${b}`)], exclude: [] } },
-    bypass_actors: [
-      ...(deployKey ? [{ actor_type: 'DeployKey', bypass_mode: 'always' }] : []),
-      ...(adminBypass ? [{ actor_id: ADMIN_ROLE, actor_type: 'RepositoryRole', bypass_mode: 'always' }] : []),
-    ],
+    bypass_actors: adminBypass ? [{ actor_id: ADMIN_ROLE, actor_type: 'RepositoryRole', bypass_mode: 'always' }] : [],
     rules,
   }
 }
@@ -283,9 +267,8 @@ function freeFallback(repo, { dryRun }) {
   for (const item of items) console.log(`  ${item.ok ? 'ok     ' : 'missing'}  ${item.detail}`)
   const missing = items.filter((item) => !item.ok)
   const apply = resolve(dirname(fileURLToPath(import.meta.url)), '../../../apply.mjs')
-  const config = readConfig()
   if (missing.length && !dryRun) {
-    if (existsSync(apply) && config.workflows !== 'vendored' && existsSync('package.json')) {
+    if (existsSync(apply) && existsSync('package.json')) {
       console.log('protect: running apply --visibility private to add them')
       execFileSync(process.execPath, [apply, '.', '--visibility', 'private'], { stdio: 'inherit' })
       items = safeguards()
@@ -306,7 +289,7 @@ function freeFallback(repo, { dryRun }) {
  * Everything protect would do, read from GitHub without changing anything.
  * Returns { repo, branch, wanted: { branches, tags }, existing, checksFrom, ... }.
  */
-export function plan({ api, maybe }, repo, { checks: checksFlag, adminBypass = false, trainKey = true, rotateKey = false, discover = true } = {}) {
+export function plan({ api, maybe }, repo, { checks: checksFlag, adminBypass = false, discover = true } = {}) {
   const config = readConfig()
   const info = api(`repos/${repo}`)
   const branch = info.default_branch
@@ -372,37 +355,22 @@ export function plan({ api, maybe }, repo, { checks: checksFlag, adminBypass = f
     }
   }
 
-  const train = Boolean(config.train) && trainKey
-  const quietly = (read, fallback) => {
+  // What is left of the retired release train. Admin-only reads: without them nothing is said.
+  const quietly = (read) => {
     try {
       return read()
     } catch {
-      return fallback
+      return null
     }
   }
-  // Admin-only reads: without them the key is simply made again.
-  const keys = train ? quietly(() => api(`repos/${repo}/keys`) ?? [], []) : []
-  // The key's secret lives in the release-train environment, which only the
-  // default branch may deploy to; an older protect kept it in the repository.
-  const envPath = `repos/${repo}/environments/${ENVIRONMENT}`
-  const environment = train ? quietly(() => maybe(envPath), null) : null
-  const policies = environment ? quietly(() => api(`${envPath}/deployment-branch-policies?per_page=100`)?.branch_policies ?? [], []) : []
-  const envSecret = train ? quietly(() => maybe(`${envPath}/secrets/${SECRET}`), null) : null
-  const repoSecret = train ? quietly(() => maybe(`repos/${repo}/actions/secrets/${SECRET}`), null) : null
-  const onlyDefault = Boolean(environment?.deployment_branch_policy?.custom_branch_policies) && !environment.deployment_branch_policy.protected_branches
-    && policies.length === 1 && policies[0].name === branch && (policies[0].type ?? 'branch') === 'branch'
-  const env = train ? {
-    action: !environment ? 'create' : onlyDefault ? 'unchanged' : 'update',
-    // Branch policies other than the default branch go; one for it is added when missing.
-    stale: policies.filter((p) => p.name !== branch || (p.type ?? 'branch') !== 'branch'),
-    addPolicy: !policies.some((p) => p.name === branch && (p.type ?? 'branch') === 'branch'),
-  } : null
-  const makeKey = train && (rotateKey || !envSecret || !keys.some((k) => k.title === KEY_TITLE && !k.read_only))
-  // GitHub's DeployKey bypass covers every deploy key that can write, not only the train's.
-  const otherKeys = train ? keys.filter((k) => k.title !== KEY_TITLE && !k.read_only) : []
+  const leftovers = [
+    ...(quietly(() => api(`repos/${repo}/keys`)) ?? []).filter((k) => k.title === KEY_TITLE).map((k) => ({ what: `deploy key "${KEY_TITLE}" (id ${k.id})`, remove: `gh api -X DELETE repos/${repo}/keys/${k.id}` })),
+    ...(quietly(() => maybe(`repos/${repo}/environments/${ENVIRONMENT}`)) ? [{ what: `environment "${ENVIRONMENT}" with its secret ${SECRET}`, remove: `gh api -X DELETE repos/${repo}/environments/${ENVIRONMENT}` }] : []),
+    ...(quietly(() => maybe(`repos/${repo}/actions/secrets/${SECRET}`)) ? [{ what: `repository secret ${SECRET}`, remove: `gh secret delete ${SECRET} --repo ${repo}` }] : []),
+  ]
   const mergeMethods = [info.allow_merge_commit && 'merge', info.allow_squash_merge && 'squash', info.allow_rebase_merge && 'rebase'].filter(Boolean)
   const wanted = {
-    branches: branchRuleset({ branches: extra, checks, mergeMethods, deployKey: train, adminBypass }),
+    branches: branchRuleset({ branches: extra, checks, mergeMethods, adminBypass }),
     tags: tagRuleset(),
   }
   const tagsListed = rulesets.find((r) => r.name === TAG_RULESET)
@@ -410,18 +378,7 @@ export function plan({ api, maybe }, repo, { checks: checksFlag, adminBypass = f
   const others = rulesets.filter((r) => r.id !== existing.branches?.id && r.id !== existing.tags?.id)
   // GitHub's auto-merge waits for required checks; without any it would merge at once.
   const allowAutoMerge = checks.length > 0 && !info.allow_auto_merge
-  return { repo, branch, extra, missing, classic, checks, checksFrom, train, makeKey, keys, env, migrate: Boolean(repoSecret), otherKeys, wanted, existing, others, allowAutoMerge }
-}
-
-/** What the release train's key setup needs, in words, for check and protect: [] when nothing. */
-export function trainKeyWarnings(p) {
-  if (!p.train) return []
-  const out = []
-  if (p.migrate) out.push(`${p.repo}: the release train's key is the repository secret ${SECRET}, which any workflow run on any branch can read (a pushed branch can add one): npx release-kit protect moves it into the "${ENVIRONMENT}" environment, which only ${p.branch} may use`)
-  else if (p.env?.action === 'create') out.push(`${p.repo} has no "${ENVIRONMENT}" environment for the release train's key: npx release-kit protect makes it`)
-  if (p.env?.action === 'update') out.push(`${p.repo}: the "${ENVIRONMENT}" environment lets more than ${p.branch} use the train's key: npx release-kit protect limits it to ${p.branch}`)
-  for (const k of p.otherKeys) out.push(`${p.repo}: deploy key "${k.title}" (id ${k.id}) can write, and the ruleset lets every write deploy key bypass it, not only the train's: make it read-only or delete it unless it must push to ${p.branch}`)
-  return out
+  return { repo, branch, extra, missing, classic, checks, checksFrom, leftovers, wanted, existing, others, allowAutoMerge }
 }
 
 /**
@@ -447,8 +404,8 @@ export function protectionWarnings({ repo, timeout = 10_000 } = {}) {
       if (!result.existing[key]) warnings.push(`${repo} has no "${name}" ruleset`)
       else for (const d of drift(result.existing[key], result.wanted[key])) warnings.push(`${repo} ruleset "${result.existing[key].name}": ${d}`)
     }
-    warnings.push(...trainKeyWarnings(result))
     if (warnings.length) warnings.push('npx release-kit protect --dry-run shows the fix, and npx release-kit protect applies it')
+    for (const { what, remove } of result.leftovers) warnings.push(`${repo} still has the ${what} of the retired release train; delete it: ${remove}`)
     return warnings
   } catch (error) {
     // A private repo on GitHub Free: the free safeguards stand in for the rulesets.
@@ -474,7 +431,7 @@ function describe(set) {
 function main() {
   const args = process.argv.slice(2)
   // A mistyped --dry-run must never change the repo's rules or keys.
-  checkArgs(args, { name: 'protect', url: import.meta.url, flags: ['dry-run', 'admin-bypass', 'rotate-key', 'no-train-key'], values: ['checks'] })
+  checkArgs(args, { name: 'protect', url: import.meta.url, flags: ['dry-run', 'admin-bypass'], values: ['checks'] })
   const dryRun = args.includes('--dry-run')
   const fail = (message) => {
     console.error(`protect: ${message}`)
@@ -494,7 +451,7 @@ function main() {
 
   let p
   try {
-    p = plan(github, repo, { checks: checksFlag, adminBypass: args.includes('--admin-bypass'), trainKey: !args.includes('--no-train-key'), rotateKey: args.includes('--rotate-key') })
+    p = plan(github, repo, { checks: checksFlag, adminBypass: args.includes('--admin-bypass') })
   } catch (error) {
     if (NOT_AVAILABLE.test(error.stderr ?? '')) return freeFallback(repo, { dryRun })
     fail(error.stderr?.trim() || error.message)
@@ -514,17 +471,11 @@ function main() {
   }
   console.log(`  required checks from ${p.checksFrom}${p.checks.length ? '' : ': none, so pull requests merge without waiting for CI (pass --checks to name them)'}`)
   if (p.missing.length) console.log(`  .release.json branches not on GitHub, so not protected yet: ${p.missing.join(', ')} (rerun once they exist)`)
-  if (p.train) {
-    const envWas = { create: 'create', update: `update (it lets more than ${p.branch} use it now)`, unchanged: 'unchanged' }[p.env.action]
-    console.log(`  release train: environment "${ENVIRONMENT}", which only runs on ${p.branch} may use: ${envWas}`)
-    console.log(`  release train: deploy key "${KEY_TITLE}" and the environment's secret ${SECRET}: ${p.makeKey ? 'new' : 'kept (--rotate-key replaces them)'}`)
-    if (p.migrate) console.log(`  release train: the repository secret ${SECRET}, which a workflow on any branch can read, moves into the environment${p.makeKey ? ' (a secret can\'t be read back, so the key is new)' : ''}: deleted once the environment has the key`)
-    for (const k of p.otherKeys) console.log(`  warning: deploy key "${k.title}" (id ${k.id}) can write, and the ruleset lets every write deploy key bypass it, not only the train's: make it read-only or delete it unless it must push to ${p.branch}`)
-  }
+  for (const { what, remove } of p.leftovers) console.log(`  left over from the retired release train: ${what}; delete it yourself: ${remove}`)
   if (p.classic) console.log(`  classic branch protection on ${p.branch}: removed after the rulesets are active`)
   if (p.allowAutoMerge) console.log('  allow auto-merge: on, so update pull requests merge once the required checks pass (.github/workflows/auto-merge.yml)')
   for (const other of p.others) console.log(`  another ruleset, left alone: "${other.name}" (${other.target}, ${other.enforcement})`)
-  console.log(`  releases: npm run release -- --push opens a release pull request and tags it once merged${p.train ? '; the train pushes with its deploy key' : ''}`)
+  console.log(`  releases: npm run release -- --push opens a release pull request and tags it once merged`)
   if (dryRun) return
 
   // 1. The rulesets, before anything is taken away.
@@ -533,38 +484,10 @@ function main() {
     else github.api(`repos/${repo}/rulesets/${live.id}`, { method: 'PUT', body: wanted })
   }
 
-  // 2. The environment that holds the key: only the default branch may use it.
-  const envPath = `repos/${repo}/environments/${ENVIRONMENT}`
-  if (p.train && p.env.action !== 'unchanged') {
-    github.api(envPath, { method: 'PUT', body: { deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } } })
-    for (const stale of p.env.stale) github.api(`${envPath}/deployment-branch-policies/${stale.id}`, { method: 'DELETE' })
-    if (p.env.addPolicy) github.api(`${envPath}/deployment-branch-policies`, { method: 'POST', body: { name: p.branch, type: 'branch' } })
-  }
-
-  // 3. The train's key: only its public half is left on this machine, and only briefly.
-  if (p.makeKey) {
-    const dir = mkdtempSync(join(tmpdir(), 'release-kit-key-'))
-    try {
-      const file = join(dir, 'key')
-      execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', KEY_TITLE, '-f', file])
-      for (const key of p.keys) if (key.title === KEY_TITLE) github.api(`repos/${repo}/keys/${key.id}`, { method: 'DELETE' })
-      github.api(`repos/${repo}/keys`, { method: 'POST', body: { title: KEY_TITLE, key: readFileSync(`${file}.pub`, 'utf8').trim(), read_only: false } })
-      github.gh(['secret', 'set', SECRET, '--env', ENVIRONMENT, '--repo', repo], readFileSync(file, 'utf8'))
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  }
-
-  // 4. The old repository secret, readable from any branch, goes once the environment has the key.
-  if (p.migrate) {
-    github.gh(['secret', 'delete', SECRET, '--repo', repo])
-    console.log(`protect: moved ${SECRET} from the repository's secrets into the "${ENVIRONMENT}" environment`)
-  }
-
-  // 5. Classic protection would still reject the deploy key.
+  // 2. Classic protection, which the rulesets replace.
   if (p.classic) github.api(`repos/${repo}/branches/${encodeURIComponent(p.branch)}/protection`, { method: 'DELETE' })
 
-  // 6. Auto-merge, now that the branch requires checks.
+  // 3. Auto-merge, now that the branch requires checks.
   if (p.allowAutoMerge) github.api(`repos/${repo}`, { method: 'PATCH', body: { allow_auto_merge: true } })
   console.log('protect: done')
 }

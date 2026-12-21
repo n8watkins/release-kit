@@ -14,21 +14,19 @@
 //       first (--baseline, below), or pass --whole-history to release every
 //       commit since the start as the first release.
 //       --push first checks the branch is up to date with origin and runs
-//       npm run release:check (skip it with --no-check), so a tag is only
-//       pushed for a commit that passes; if the push fails, the release
-//       commit and tag are undone. When the branch's rules accept changes
-//       only through pull requests (npx release-kit protect), the release
-//       goes through one instead: release-pr.mjs opens it, merges it once
+//       npm run release:check here (skip that quick look with --no-check).
+//       Then, before anything is public, the release commit itself gets a
+//       clean install and every check the Release workflow runs: on GitHub,
+//       on a release/vX.Y.Z branch, or in a fresh clone here when GitHub
+//       can't (gate.mjs says when). That gate has no off switch. If it fails,
+//       or the push does, the release commit and tag are undone, so a public
+//       tag always has checks that passed. When the branch's rules accept
+//       changes only through pull requests (npx release-kit protect), the
+//       release then goes through one: release-pr.mjs opens it, merges it once
 //       the checks that gate the merge pass (the required ones, or the
-//       GitHub Actions ones when none are), and tags the merged commit. --via-pr does that
-//       without trying the push first; --pr-timeout <minutes> (default 30)
-//       is how long it waits for the checks.
-//   npm run release -- --plan [auto|patch|minor|major|x.y.z]
-//       What the release train would do now, without changing anything:
-//       key=value lines for $GITHUB_OUTPUT on stdout, a summary on stderr.
-//       With "auto" (the default) it releases only when a feature, fix,
-//       performance, security or revert: commit, or a breaking change, landed
-//       since the last tag.
+//       GitHub Actions ones when none are), and tags the merged commit.
+//       --via-pr does that without trying the push first; --pr-timeout
+//       <minutes> (default 30) is how long each wait for checks may take.
 //   npm run release -- --verify-tag v1.2.3     (CI: the tag matches every version file)
 //   npm run release -- --tag-kind v1.2.3       (CI: baseline=true for a --baseline tag)
 //   npm run release -- --baseline [commit] [--as x.y.z] [--publish] [--yes]
@@ -47,12 +45,14 @@
 //   npm run release -- --stable     0.y.z -> 1.0.0, the deliberate step to 1.0
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { RELEASE_TAG, isPreOne, isVersion, nextVersion, planRelease, suggestedBump } from './conventional.mjs'
+import { RELEASE_TAG, isPreOne, isVersion, nextVersion, suggestedBump } from './conventional.mjs'
 import { BASELINE_NOTE, MAX_OUTPUT, commitsBetween, git, isAncestor, isCommit, previousTag, releaseTags, repoUrl, undoCommit } from './git.mjs'
 import { noteStyle, renderNotes } from './notes.mjs'
 import { RELEASES_FILE, readDocument, releaseEntry, releasesConfig, slugOf, writeReleaseFiles } from './releases.mjs'
 import { entryLabel, entryPath, readVersion, setVersion, versionFilesProblems } from './versions.mjs'
 import { RULE_REJECTION, releaseThroughPullRequest } from './release-pr.mjs'
+import { checkReleaseCommit, dropGateBranch } from './gate.mjs'
+import { levelOf } from './settings.mjs'
 import { checkArgs } from './cli.mjs'
 
 const args = process.argv.slice(2)
@@ -62,7 +62,7 @@ checkArgs(args, {
   url: import.meta.url,
   flags: ['stable', 'dry-run', 'push', 'no-check', 'via-pr', 'publish', 'whole-history', 'yes'],
   values: ['summary', 'pr-timeout', 'verify-tag', 'tag-kind', 'as'],
-  optional: ['plan', 'baseline'],
+  optional: ['baseline'],
   positionals: 1,
 })
 const flag = (name) => args.includes(`--${name}`)
@@ -125,13 +125,12 @@ function fail(message) {
 /**
  * Asks before anything is written. At a terminal it asks `question` and goes
  * on only on "y" or "yes"; where nobody can answer (CI, a script, a pipe) it
- * stops unless --yes was given. Callers that run unattended (the release
- * train) pass --yes.
+ * stops unless --yes was given.
  */
 async function confirm(what) {
   if (flag('yes')) return
   if (!process.stdin.isTTY) {
-    fail(`${what}: not on a terminal, so nobody can confirm it, and nothing was written. Pass --yes to go ahead without asking (CI and the release train do)`)
+    fail(`${what}: not on a terminal, so nobody can confirm it, and nothing was written. Pass --yes to go ahead without asking`)
   }
   const { createInterface } = await import('node:readline/promises')
   const prompt = createInterface({ input: process.stdin, output: process.stdout })
@@ -209,10 +208,8 @@ if (flag('baseline')) {
 }
 
 // --- What is there to release? --------------------------------------------
-// `strict` (the release train) turns every warning into a failure: an
-// unattended run should stop rather than guess.
-function state({ strict }) {
-  const warn = strict ? fail : (message) => console.error(`release: warning: ${message}`)
+function state() {
+  const warn = (message) => console.error(`release: warning: ${message}`)
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD')
   if (!BRANCHES.includes(branch)) fail(`releases are cut from ${BRANCHES.join(' or ')}, not "${branch}"`)
   const current = readJson('package.json').version
@@ -231,7 +228,7 @@ function state({ strict }) {
       // --whole-history says that is what is wanted (a new project's first release).
       const count = commitsBetween(null).length
       const message = `no release tag yet, so the first release would list the whole history (${count} commit${count === 1 ? '' : 's'}): run npm run release -- --baseline first to start from here, or pass --whole-history to release all of it`
-      if (strict || (!flag('dry-run') && !flag('whole-history'))) fail(message)
+      if (!flag('dry-run') && !flag('whole-history')) fail(message)
       if (!flag('whole-history')) warn(message)
     } else {
       warn(`package.json is ${current} but the newest release tag on ${branch} is ${since}`)
@@ -240,29 +237,10 @@ function state({ strict }) {
   return { branch, current, since, commits: commitsBetween(since) }
 }
 
-// --- The release train's decision -----------------------------------------
-if (flag('plan')) {
-  const bump = valueOf('plan') ?? 'auto'
-  if (!['auto', 'patch', 'minor', 'major'].includes(bump) && !/^\d+\.\d+\.\d+$/.test(bump)) {
-    fail(`unknown bump "${bump}"; use auto, patch, minor, major or x.y.z`)
-  }
-  const { current, since, commits } = state({ strict: true })
-  let plan
-  try {
-    plan = planRelease({ current, commits, bump, stable })
-  } catch (error) {
-    fail(error.message)
-  }
-  const out = { release: plan.release, reason: plan.reason, since, sha: git('rev-parse', 'HEAD'), commits: commits.length }
-  if (plan.release) Object.assign(out, { bump: plan.bump, version: plan.version, tag: `v${plan.version}` })
-  console.error(`release: ${plan.release ? `${current} -> ${plan.version} (${plan.bump})` : 'nothing to release'}: ${plan.reason} since ${since}`)
-  for (const [key, value] of Object.entries(out)) console.log(`${key}=${value}`)
-  process.exit(0)
-}
-
 // --- Cut a release --------------------------------------------------------
+if (levelOf(config) === 'light') fail('this repo is at the light level (.release.json "level"), which has no releases; npx release-kit apply . --level release brings them back')
 if (git('status', '--porcelain')) fail('the working tree has uncommitted changes; commit or stash them first')
-const { branch, current, since, commits } = state({ strict: false })
+const { branch, current, since, commits } = state()
 if (!commits.length) fail(`nothing to release: no commits since ${since}`)
 
 const push = flag('push') && !flag('dry-run')
@@ -282,7 +260,7 @@ if (push) {
 
 const summary = valueOf('summary')
 if (flag('summary') && !summary) fail('--summary needs the text, in quotes: --summary "Dark mode is here."')
-// The bump is the one bare argument that isn't --summary's text.
+// The bump is the one bare argument that isn't an option's value.
 const prTimeout = valueOf('pr-timeout') === undefined ? 30 : Number(valueOf('pr-timeout'))
 if (flag('pr-timeout') && !(prTimeout > 0)) fail('--pr-timeout needs a number of minutes, like --pr-timeout 45')
 const given = args.find((a, i) => !a.startsWith('--') && !['--summary', '--pr-timeout'].includes(args[i - 1]))
@@ -298,8 +276,7 @@ const tag = `v${version}`
 if (git('tag', '--list', tag)) fail(`tag ${tag} already exists`)
 
 // The changelog date in .release.json "timeZone" (an IANA name such as
-// America/Los_Angeles), or this machine's zone. CI runs in UTC, so a repo
-// released by the release train sets it.
+// America/Los_Angeles), or this machine's zone.
 let date
 try {
   date = new Intl.DateTimeFormat('en-CA', { timeZone: config.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
@@ -380,7 +357,25 @@ const releaseSha = git('rev-parse', 'HEAD')
 git('tag', '-a', '--cleanup=verbatim', tag, '-m', `${tag}\n\n${section}`)
 console.log(`release: committed and tagged ${tag}`)
 
+/** Takes the release commit and its tag back, and says why; nothing reached the branch or the tags on origin. */
+function takeBack(what, detail = '') {
+  git('tag', '--delete', tag)
+  try {
+    undoCommit(releaseSha)
+  } catch (error) {
+    fail(`${what}, and ${tag} was deleted, but ${error.message}${detail}`)
+  }
+  fail(`${what}, so the release commit and ${tag} were undone${detail}`)
+}
+
 if (push) {
+  // The gate: nothing public until a clean install of this exact commit passes every check.
+  const gate = checkReleaseCommit({ tag, sha: releaseSha, config, timeoutMinutes: prTimeout })
+  if (gate.problem) {
+    if (gate.pushed) dropGateBranch(tag)
+    takeBack(gate.problem, '; nothing was tagged on GitHub. Fix the cause and release again')
+  }
+  console.log('release: the release commit passed a clean install and every check')
   const throughPullRequest = () => {
     try {
       releaseThroughPullRequest({ branch, tag, section, timeoutMinutes: prTimeout })
@@ -400,21 +395,16 @@ if (push) {
     } catch (error) {
       rejected = error
     }
-    if (!rejected) console.log(`release: pushed ${tag}; the Release workflow publishes it`)
-    else if (RULE_REJECTION.test(rejected.stderr ?? '')) {
+    if (rejected && RULE_REJECTION.test(rejected.stderr ?? '')) {
       console.log(`release: ${/release-kit: push blocked/.test(rejected.stderr) ? `the pre-push guard stopped the push (it carries commits that ${branch} hasn't seen)` : `${branch} rejected the push (its rules want a pull request)`}, so the release goes through one`)
       throughPullRequest()
     } else {
-      // Nothing reached origin: undo the release commit and tag, so a rerun starts clean.
-      git('tag', '--delete', tag)
-      try {
-        undoCommit(releaseSha)
-      } catch (error) {
-        fail(`the push was rejected, and ${tag} was deleted, but ${error.message}:\n${rejected.stderr?.trim() || rejected.message}`)
-      }
-      fail(`the push was rejected, so the release commit and ${tag} were undone:\n${rejected.stderr?.trim() || rejected.message}`)
+      if (gate.pushed) dropGateBranch(tag)
+      if (rejected) takeBack('the push was rejected', `:\n${rejected.stderr?.trim() || rejected.message}`)
+      console.log(`release: pushed ${tag}; the Release workflow publishes it`)
     }
   }
 } else {
-  console.log(`release: push with  git push --atomic origin ${branch} ${tag}`)
+  console.log(`release: ${tag} is only on this machine, and nothing has checked it with a clean install. npm run release -- --push does that before it pushes; to take this one back: git tag -d ${tag} && git reset --keep HEAD~1`)
+  console.log(`release: to push it unchecked anyway:  git push --atomic origin ${branch} ${tag}`)
 }
