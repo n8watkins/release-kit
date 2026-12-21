@@ -62,12 +62,22 @@ export function isExempt(message) {
   return /^(Merge |Revert "|fixup! |squash! |amend! )/.test(message) || /^Initial commit\b/.test(message)
 }
 
+/**
+ * What is worth changing in a message that passes, or null: a header past
+ * MAX_HEADER characters. A warning, never a failure: a long line costs a reader
+ * little, and a failed check on a pushed commit costs a new pull request.
+ */
+export function lengthWarning(message) {
+  const header = normalize(message).split('\n')[0].trim()
+  if (header.length <= MAX_HEADER || isExempt(header)) return null
+  return `header is ${header.length} characters; ${MAX_HEADER} or fewer reads better`
+}
+
 /** Why a commit message fails the standard, or null when it passes. */
 export function lint(message) {
   const header = normalize(message).split('\n')[0].trim()
   if (!header) return 'empty commit message'
   if (isExempt(header)) return null
-  if (header.length > MAX_HEADER) return `header is ${header.length} characters; keep it to ${MAX_HEADER}`
   const parsed = parse(message)
   if (parsed) return null
   const type = /^([A-Za-z]+)[(:!]/.exec(header)?.[1]

@@ -34,7 +34,7 @@ What the standard changes:
 
 ### Commits
 
-- Conventional Commits: `type(scope): subject`, header at most 100 characters.
+- Conventional Commits: `type(scope): subject`, header of 100 characters or fewer (a longer one is a warning, never a failure; a wrong type or format fails).
 - Types: `feat`, `fix`, `perf`, `security` (these reach the release notes), and `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `style`, `revert`.
 - `feat` and `fix` only for changes a user would notice. They are the public record.
 - Subjects that reach the notes are written as patch notes, for users, not developers. A `Release-note:` body line rewords one for the notes, and `Release-note: skip` keeps one out.
