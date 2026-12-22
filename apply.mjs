@@ -271,7 +271,9 @@ for (const entry of !light && Array.isArray(config.versionFiles) ? config.versio
   if (found !== pkgVersion) skipped.push(`${entryLabel(entry)} has version ${found} but package.json has ${pkgVersion}: make them match before the first release, or the tag check fails`)
 }
 const { versionFiles, ...choices } = config
-write('.release.json', `${JSON.stringify({ versionFiles, ...choices }, null, 2)}\n`)
+// Written only when a setting changes: a repo's formatter may lay the file out its own way.
+const settings = { versionFiles, ...choices }
+if (!hadConfig || JSON.stringify(JSON.parse(read('.release.json'))) !== JSON.stringify(settings)) write('.release.json', `${JSON.stringify(settings, null, 2)}\n`)
 
 // 1. Kit-owned files.
 // Every workflow the kit has ever written starts with a "# release-kit" comment.

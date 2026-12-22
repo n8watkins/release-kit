@@ -140,6 +140,8 @@ function staleFiles() {
     if (kits && /^[ \t]+-?[ \t]*allow:/m.test(text)) out.push(`${dependabot} allows only the kit, so Dependabot opens no security updates and no updates for any other dependency: rerun npx release-kit apply .`)
     // Kit 2.11.0 and earlier didn't ignore the majors of packages the repo can't take yet (typescript 7).
     const config = existsSync('.release.json') ? JSON.parse(readFileSync('.release.json', 'utf8')) : {}
+    // Kit 3.0.0 and older wrote scoped names bare, and YAML can't start a plain value with @.
+    if (/^\s*- dependency-name:\s*@/m.test(text)) out.push(`${dependabot} is not valid YAML (a package name that starts with @ needs quotes), so Dependabot rejects the whole file: ${kits ? 'rerun npx release-kit apply .' : 'quote it'}`)
     const open = dependabotPolicy(config.dependabot).ignoreMajors.filter((name) => !ignoresMajor(text, name))
     if (kits && open.length) out.push(`${dependabot} still proposes major updates of ${open.join(', ')}, which the repo can't take yet (typescript-eslint doesn't support TypeScript 7), so Dependabot opens a pull request every week that can't merge: rerun npx release-kit apply .`)
   }

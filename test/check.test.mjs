@@ -125,3 +125,27 @@ test('apply --check rejects a repo without a package.json, like apply', () => {
   assert.equal(result.status, 1)
   assert.match(result.stderr, /the repo needs a package\.json/)
 })
+
+test('apply leaves a .release.json laid out by the repo\'s formatter alone until a setting changes', () => {
+  const repo = applied('check-config-format')
+  const path = join(repo, '.release.json')
+  const settings = { ...JSON.parse(readFileSync(path, 'utf8')), dependabot: { ignoreMajors: ['@acme/sdk'] } }
+  const compact = `${JSON.stringify(settings, null, 2).replace(/\[\s+("[^"]+")\s+\]/g, '[$1]')}\n`
+  assert.match(compact, /\["@acme\/sdk"\]/)
+  writeFileSync(path, compact)
+  run(KIT, 'node', ['apply.mjs', repo])
+  assert.equal(readFileSync(path, 'utf8'), compact)
+  assert.equal(check(repo).status, 0)
+
+  run(KIT, 'node', ['apply.mjs', repo, '--level', 'light'])
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).level, 'light')
+})
+
+test('release-kit check says when dependabot.yml has a bare @ name, which makes it invalid', () => {
+  const repo = applied('check-bare-scope')
+  const path = join(repo, '.github/dependabot.yml')
+  const said = () => attempt(repo, 'node', [join(KIT, 'bin/release-kit.mjs'), 'check'], { RELEASE_KIT_OFFLINE: '1' }).stderr
+  assert.doesNotMatch(said(), /not valid YAML/)
+  writeFileSync(path, readFileSync(path, 'utf8').replace('- dependency-name: typescript', '- dependency-name: @acme/sdk'))
+  assert.match(said(), /dependabot\.yml is not valid YAML .*rerun npx release-kit apply \./)
+})
