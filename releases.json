@@ -4,6 +4,31 @@
   "repository": "n8watkins/release-kit",
   "releases": [
     {
+      "version": "3.0.0",
+      "tag": "v3.0.0",
+      "date": "2026-12-21",
+      "time": "2026-12-22T00:35:57Z",
+      "url": "https://github.com/n8watkins/release-kit/releases/tag/v3.0.0",
+      "previous": "v2.12.1",
+      "summary": "The weekly release train, the rollout bot, and the reusable and vendored install modes are gone. After updating, run npx release-kit apply . in your repo (docs/UPGRADES.md).",
+      "breaking": true,
+      "notes": [
+        {
+          "section": "breaking",
+          "type": "feat",
+          "scope": null,
+          "text": "Repos can pick a light level without releases, long commit messages only warn, and a version tag is only pushed once GitHub has installed and checked that exact commit",
+          "breaking": true,
+          "pr": null,
+          "prUrl": null,
+          "commit": "e2cc78f74e801ba38304b778b29bddff4106ad77",
+          "commitUrl": "https://github.com/n8watkins/release-kit/commit/e2cc78f74e801ba38304b778b29bddff4106ad77"
+        }
+      ],
+      "source": "release",
+      "unattributed": 0
+    },
+    {
       "version": "2.12.1",
       "tag": "v2.12.1",
       "date": "2026-12-02",

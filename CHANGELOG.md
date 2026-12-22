@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0 - 2026-12-21
+
+The weekly release train, the rollout bot, and the reusable and vendored install modes are gone. After updating, run npx release-kit apply . in your repo (docs/UPGRADES.md).
+
+### Breaking changes
+
+- Repos can pick a light level without releases, long commit messages only warn, and a version tag is only pushed once GitHub has installed and checked that exact commit
+
 ## 2.12.1 - 2026-12-02
 
 ### Fixed
