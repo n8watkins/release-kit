@@ -55,7 +55,11 @@ export function dependabotPolicy(setting) {
 }
 
 /** The dependabot.yml lines (npm entry, under `ignore:`) that ignore one package's major updates. */
-export const ignoreMajorLines = (name) => `      - dependency-name: ${name}\n        update-types: ["version-update:semver-major"]\n`
+// YAML can't start a plain value with @, so a scoped name is quoted.
+export const ignoreMajorLines = (name) => `      - dependency-name: ${name.startsWith('@') ? `"${name}"` : name}\n        update-types: ["version-update:semver-major"]\n`
+
+/** The packages a dependabot.yml names under `ignore:`, in order and once each. */
+export const ignoredNames = (text) => [...new Set([...text.matchAll(/^\s*- dependency-name:\s*["']?([^\s"']+)/gm)].map((m) => m[1]))]
 
 /** Whether a dependabot.yml ignores the major updates of `name`. */
 export function ignoresMajor(text, name) {

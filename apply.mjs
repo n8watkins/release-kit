@@ -48,7 +48,7 @@ import { LEVELS, VISIBILITIES, detectRules, detectVisibility, levelOf } from './
 import { unchangedFromKit } from './template/scripts/release-kit/known-files.mjs'
 import { checkArgs } from './template/scripts/release-kit/cli.mjs'
 import { autoMergePolicy } from './template/scripts/release-kit/automerge.mjs'
-import { dependabotPolicy, ignoreMajorLines, ignoresMajor } from './template/scripts/release-kit/dependabot.mjs'
+import { DEFAULT_IGNORE_MAJORS, dependabotPolicy, ignoredNames, ignoreMajorLines, ignoresMajor } from './template/scripts/release-kit/dependabot.mjs'
 
 const KIT = dirname(fileURLToPath(import.meta.url))
 const kitPackage = JSON.parse(readFileSync(join(KIT, 'package.json'), 'utf8'))
@@ -581,12 +581,15 @@ function writeDependabot({ ignoreMajors, problems }) {
   const majorsNote = ignoreMajors.length
     ? `#
 # Major updates of ${ignoreMajors.join(', ')} are ignored, because the repo can't take them
-# yet. For typescript: lint tooling (typescript-eslint) does not support
+# yet.${ignoreMajors.includes('typescript') ? ` For typescript: lint tooling (typescript-eslint) does not support
 # TypeScript 7, so its pull request could never be merged. Minor and patch
 # updates still arrive, and an ignore applies to security updates of that
 # package too. To take a package's majors again, list it under "allowMajors" in
 # .release.json "dependabot", like { "allowMajors": ["typescript"] }, and rerun
-# npx release-kit apply .
+# npx release-kit apply .` : ` Minor and patch updates still arrive, and an ignore applies to
+# security updates of that package too. To take a package's majors again, take
+# it out of "ignoreMajors" in .release.json "dependabot" and rerun
+# npx release-kit apply .`}
 `
     : ''
   const majorIgnores = ignoreMajors.map(ignoreMajorLines).join('')
@@ -675,6 +678,9 @@ ${majorIgnores}    cooldown:
     // The kit's own file (any version of it) is the kit's to upgrade.
     if (current.startsWith('# release-kit:')) {
       if (current !== ours) {
+        // An ignore someone added here by hand would go without a word: it belongs in .release.json.
+        const lost = ignoredNames(current).filter((name) => !ignoredNames(ours).includes(name) && !DEFAULT_IGNORE_MAJORS.includes(name))
+        if (lost.length) skipped.push(`${path} ignored updates of ${lost.join(', ')}, and this version doesn't: to keep ignoring major updates, list ${lost.length === 1 ? 'it' : 'them'} in .release.json as "dependabot": { "ignoreMajors": ${JSON.stringify(lost)} } and rerun npx release-kit apply .`)
         write(path, ours)
         done.push(`${path} (one grouped PR per kit release, weekly grouped updates and security updates for every other dependency)`)
       }
