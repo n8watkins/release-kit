@@ -2,7 +2,7 @@
 # commits that skipped the local hook (an agent, a web edit, --no-verify), and
 # so does every pull request title, which a squash merge commits to main.
 #
-# Vendored into a repo by apply.mjs, or called from n8watkins/release-kit:
+# Other repos call it from here (reusable/ has the callers apply writes):
 #   uses: n8watkins/release-kit/.github/workflows/commits.yml@vX.Y.Z
 name: Commit messages
 
@@ -12,7 +12,6 @@ on:
   pull_request:
     # edited: a new title is checked too (a squash merge commits the title).
     types: [opened, synchronize, reopened, edited]
-  # The release train runs it on its release commit (see release-train.yml).
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -40,7 +39,7 @@ jobs:
           persist-credentials: false
 
       # Called from another repo: run the kit's scripts at the exact commit the
-      # caller pinned. A vendored copy runs the repo's own scripts/release-kit.
+      # caller pinned. In release-kit itself, run this checkout's own.
       - name: Fetch the release-kit scripts
         if: job.workflow_repository != '' && job.workflow_repository != github.repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,7 +111,7 @@ jobs:
           persist-credentials: false
 
       # Called from another repo: run the kit's scripts at the exact commit the
-      # caller pinned. A vendored copy runs the repo's own scripts/release-kit.
+      # caller pinned. In release-kit itself, run this checkout's own.
       - name: Fetch the release-kit scripts
         if: job.workflow_repository != '' && job.workflow_repository != github.repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

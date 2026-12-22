@@ -9,23 +9,29 @@ import { join } from 'node:path'
 import { KIT, makeRepo, run, tmp } from './helpers.mjs'
 
 const read = (path) => readFileSync(join(KIT, path), 'utf8')
-const dirs = ['template/.github/workflows', '.github/workflows', 'reusable', 'docs/examples']
+const dirs = ['.github/workflows', 'reusable', 'docs/examples']
 const files = dirs.flatMap((dir) => readdirSync(join(KIT, dir)).map((name) => join(dir, name)))
 
-test("the kit's own workflows are the ones it ships, so repos can call them", () => {
-  for (const name of ['release.yml', 'commits.yml', 'security.yml', 'direct-push.yml']) {
-    assert.equal(read(`.github/workflows/${name}`), read(`template/.github/workflows/${name}`), `.github/workflows/${name} drifted from the template`)
+test('every caller apply writes has a workflow here that can be called, and older callers still find theirs', () => {
+  assert.deepEqual(readdirSync(join(KIT, 'reusable')).sort(), ['commits.yml', 'direct-push.yml', 'release.yml', 'security.yml'])
+  // release-train.yml is a stub: a repo whose pin Dependabot moved before anyone reran apply still calls it.
+  for (const name of ['auto-merge.yml', 'changes.yml', 'release-train.yml', ...readdirSync(join(KIT, 'reusable'))]) {
+    assert.match(read(`.github/workflows/${name}`), /^ {2}workflow_call:$/m, name)
   }
-  // The train is the same file without a schedule: the kit doesn't release itself on one.
-  const schedule = '  schedule:\n    - cron: "0 16 * * 1" # release-kit: schedule\n'
-  const shipped = read('template/.github/workflows/release-train.yml')
-  assert.ok(shipped.includes(schedule))
-  assert.equal(read('.github/workflows/release-train.yml'), shipped.replace(schedule, '  # No schedule: this copy is the one other repos call; the kit releases itself by hand.\n'))
-  // Every shipped workflow has a reusable caller, and can be called.
-  assert.deepEqual(readdirSync(join(KIT, 'reusable')).sort(), readdirSync(join(KIT, 'template/.github/workflows')).sort())
-  for (const name of readdirSync(join(KIT, 'template/.github/workflows'))) {
-    assert.match(read(`template/.github/workflows/${name}`), /^ {2}workflow_call:$/m, name)
-  }
+})
+
+test('the retired train is a stub that takes what the old callers pass, releases nothing, and passes', () => {
+  const stub = read('.github/workflows/release-train.yml')
+  const old = read('test/fixtures/release-train.yml')
+  const passed = [...old.split(/^ {4}with:\n/m)[1].matchAll(/^ {6}([\w-]+):/gm)].map((m) => m[1])
+  assert.deepEqual(passed, ['bump', 'dry-run', 'RELEASE_TRAIN_KEY'])
+  for (const name of passed) assert.match(stub, new RegExp(`^ {6}${name}:$`, 'm'), name)
+  assert.doesNotMatch(stub, /: write|secrets\.|git push|environment:/)
+  assert.doesNotMatch(stub, /^ {2}(schedule|push|workflow_dispatch):/m)
+  const line = /run: (echo .*)$/m.exec(stub)[1]
+  const said = spawnSync('bash', ['-e', '-c', line], { encoding: 'utf8' })
+  assert.equal(said.status, 0)
+  assert.match(said.stdout, /^::warning title=The release train is retired::Nothing was released\. Run npx release-kit apply \./)
 })
 
 test('third-party actions are pinned to commit SHAs', () => {
@@ -46,11 +52,11 @@ test('workflows read by default and grant write only to the jobs that need it', 
       for (const line of block.trim().split('\n')) assert.match(line.trim(), /^(?:(contents|actions|pull-requests|issues): write|(contents|pull-requests|checks|statuses|actions): read)(?: #.*)?$/, `${file}: ${line}`)
     }
   }
-  assert.doesNotMatch(read('template/.github/workflows/commits.yml'), /: write/)
+  assert.doesNotMatch(read('.github/workflows/commits.yml'), /: write/)
   // Only the auto-merge policy touches pull requests.
   for (const file of files) if (!/auto-merge\.yml$/.test(file)) assert.doesNotMatch(read(file), /pull-requests: write/, file)
-  // Only the Direct push alarm and the rollout's failure report open issues.
-  for (const file of files) if (!/(direct-push|\/rollout|\/rollout-resume)\.yml$/.test(file)) assert.doesNotMatch(read(file), /issues: write/, file)
+  // Only the Direct push alarm opens issues.
+  for (const file of files) if (!/direct-push\.yml$/.test(file)) assert.doesNotMatch(read(file), /issues: write/, file)
 })
 
 test('the auto-merge callers grant every permission the reusable job asks for', () => {
@@ -89,8 +95,8 @@ test('no ${{ }} expression is pasted into a shell script', () => {
 
 test('every job that runs the kit fetches its scripts the same way', () => {
   const step = /- name: Fetch the release-kit scripts\n[\s\S]*?persist-credentials: false\n/g
-  const copies = [...['commits.yml', 'release.yml', 'release-train.yml'].map((name) => `template/.github/workflows/${name}`), '.github/workflows/changes.yml'].flatMap((file) => read(file).match(step))
-  assert.equal(copies.length, 6)
+  const copies = ['commits.yml', 'release.yml', 'changes.yml'].map((name) => `.github/workflows/${name}`).flatMap((file) => read(file).match(step))
+  assert.equal(copies.length, 4)
   assert.equal(new Set(copies).size, 1)
   assert.match(copies[0], /ref: \$\{\{ job\.workflow_sha \}\}/)
 })
@@ -99,9 +105,9 @@ test('every job that runs the kit fetches its scripts the same way', () => {
 // apply.mjs writes them, when it is installed (CI installs it).
 const actionlint = spawnSync('actionlint', ['--version']).status === 0
 test('applied workflows pass actionlint', { skip: !actionlint && 'actionlint is not installed' }, () => {
-  for (const options of [['--train'], ['--train', '--reusable'], ['--reusable', '--kit-ref', 'a'.repeat(40)]]) {
+  for (const options of [[], ['--level', 'light'], ['--kit-ref', 'a'.repeat(40)]]) {
     const repo = makeRepo(tmp('lint'))
-    run(KIT, 'node', ['apply.mjs', repo, ...(options.includes('--reusable') ? [] : ['--vendored']), ...options])
+    run(KIT, 'node', ['apply.mjs', repo, ...options])
     const lint = spawnSync('actionlint', [
       // actionlint doesn't know the job context's workflow_* properties yet; GitHub documents them in the contexts reference.
       '-ignore', 'property "workflow_(repository|sha)" is not defined',
@@ -125,8 +131,7 @@ function stepScript(file, name) {
 }
 
 test('the workflows pick the Node version from the repo and the scripts from the right place', () => {
-  const script = stepScript('template/.github/workflows/release.yml', 'Locate the release-kit scripts and the Node version')
-  assert.equal(script, stepScript('template/.github/workflows/release-train.yml', 'Locate the release-kit scripts and the Node version'))
+  const script = stepScript('.github/workflows/release.yml', 'Locate the release-kit scripts and the Node version')
   const step = (files) => {
     const dir = tmp('node')
     for (const [name, content] of Object.entries(files)) {
@@ -147,14 +152,14 @@ test('the workflows pick the Node version from the repo and the scripts from the
   assert.equal(step({ '.node-version': '24.x' }).node, 'node=24.x')
   assert.equal(step({ '.nvmrc': 'lts/*' }).node, 'node=22')
   assert.equal(step({ '.release.json': '{"node": "24; rm -rf /"}' }).node, 'node=22')
-  // Reusable mode: the kit's checkout moves out of the workspace, so the repo's lint never sees it.
+  // Called from another repo: the kit's checkout moves out of the workspace, so the repo's lint never sees it.
   const fetched = step({ '.release-kit-source/template/scripts/release-kit/release.mjs': '' })
   assert.match(fetched.kit, /^RELEASE_KIT=.*\/release-kit$/)
   assert.ok(existsSync(join(fetched.kit.slice('RELEASE_KIT='.length), 'release.mjs')))
 })
 
-test("the publish job finds the scripts beside its workflow: the kit's when called, the repo's own when vendored", () => {
-  const script = stepScript('template/.github/workflows/release.yml', 'Locate the release-kit scripts')
+test("the publish job finds the scripts beside its workflow: template/scripts in the kit, scripts/ in older ones", () => {
+  const script = stepScript('.github/workflows/release.yml', 'Locate the release-kit scripts')
   for (const layout of ['template/scripts/release-kit', 'scripts/release-kit']) {
     const dir = tmp('publish-locate')
     run(dir, 'mkdir', ['-p', join('.release-kit-source', layout)])
@@ -170,30 +175,30 @@ test("the publish job finds the scripts beside its workflow: the kit's when call
 })
 
 test('Release can be run again for an existing tag, from "Run workflow" or a reusable caller', () => {
-  const release = read('template/.github/workflows/release.yml')
+  const release = read('.github/workflows/release.yml')
   assert.match(release, /^ {2}workflow_dispatch:\n {4}inputs:\n {6}tag:/m)
   assert.match(release, /^ {2}workflow_call:\n {4}inputs:\n {6}tag:/m)
-  assert.match(release, /^ {2}TAG: \$\{\{ inputs\.tag \|\| github\.ref_name \}\}$/m)
+  assert.match(release, /^ {10}REF: \$\{\{ inputs\.tag \|\| github\.ref_name \}\}$/m)
   assert.match(release, /node "\$RELEASE_KIT\/publish\.mjs" --tag "\$TAG"/)
   assert.doesNotMatch(release, /gh release create/, 'publish.mjs creates it, so a rerun finishes it')
   assert.match(read('reusable/release.yml'), /with:\n {6}tag: \$\{\{ inputs\.tag \|\| '' \}\}/)
 })
 
 test('pull request titles are checked, on edit too, and bot pull requests are exempt', () => {
-  const commits = read('template/.github/workflows/commits.yml')
-  for (const file of ['template/.github/workflows/commits.yml', 'reusable/commits.yml']) {
+  const commits = read('.github/workflows/commits.yml')
+  for (const file of ['.github/workflows/commits.yml', 'reusable/commits.yml']) {
     assert.match(read(file), /^ {2}pull_request:\n(?: {4}#.*\n)? {4}types: \[opened, synchronize, reopened, edited\]$/m, file)
   }
   assert.match(commits, /- name: Check the pull request title\n {8}if: github\.event_name == 'pull_request' && github\.event\.pull_request\.user\.type != 'Bot'\n/)
-  assert.match(stepScript('template/.github/workflows/commits.yml', 'Check the pull request title'), /commit-msg\.mjs" --title /)
+  assert.match(stepScript('.github/workflows/commits.yml', 'Check the pull request title'), /commit-msg\.mjs" --title /)
   // The commits are still checked when the title fails, so both problems show at once.
   assert.match(commits, /- name: Check the new commits\n {8}if: \$\{\{ !cancelled\(\) \}\}/)
 })
 
 test('a squash-only repo skips the per-commit check on pull requests, and everything else keeps it', () => {
-  const file = 'template/.github/workflows/commits.yml'
+  const file = '.github/workflows/commits.yml'
   const text = read(file)
-  // The switch is a boolean input, default off, that also feeds one env line a vendored copy can flip.
+  // The switch is a boolean input, default off, that feeds one env line.
   assert.match(text, /^ {2}workflow_call:\n {4}inputs:\n {6}squash-only:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/m)
   assert.match(text, /^env:\n {2}SQUASH_ONLY: \$\{\{ inputs\.squash-only \|\| false \}\}$/m)
   assert.doesNotMatch(text, /gh api|GH_TOKEN/, 'no lookup, the repo declares it')
@@ -202,8 +207,8 @@ test('a squash-only repo skips the per-commit check on pull requests, and everyt
   // The skip comes before the range check, which still runs for pushes.
   assert.ok(script.indexOf('exit 0') < script.indexOf('commit-msg.mjs" --range'))
   assert.equal([...script.matchAll(/exit 0/g)].length, 1)
-  // The caller shows the option, commented.
-  assert.match(read('reusable/commits.yml'), /^ {4}# with:\n {4}#   squash-only: true$/m)
+  // apply fills the caller's line in.
+  assert.match(read('reusable/commits.yml'), /^ {4}with:\n(?: {6}#.*\n)* {6}squash-only: false # release-kit: squash only$/m)
 })
 
 test('the example ci.yml has one required check, which fails on a failed or cancelled job and passes skipped ones', () => {
@@ -225,19 +230,43 @@ test('the example ci.yml has one required check, which fails on a failed or canc
 
 test('the publish and auto-merge jobs check out the kit scripts the same way', () => {
   const step = /- name: Check out the release-kit scripts\n[\s\S]*?echo "RELEASE_KIT=\$RUNNER_TEMP\/release-kit" >> "\$GITHUB_ENV"\n/g
-  const copies = ['template/.github/workflows/release.yml', '.github/workflows/auto-merge.yml'].flatMap((file) => read(file).match(step))
+  const copies = ['.github/workflows/release.yml', '.github/workflows/auto-merge.yml'].flatMap((file) => read(file).match(step))
   assert.equal(copies.length, 2)
   assert.equal(copies[0], copies[1])
 })
 
-test("only the train's cut job may read its key: it alone declares the release-train environment, which protect limits to the default branch", () => {
-  for (const file of ['template/.github/workflows/release-train.yml', '.github/workflows/release-train.yml']) {
-    const jobs = read(file).split(/^jobs:\n/m)[1].split(/^(?= {2}[\w-]+:\n)/m)
-    const declaring = jobs.filter((job) => /^ {4}environment: release-train$/m.test(job)).map((job) => job.split(':')[0].trim())
-    assert.deepEqual(declaring, ['cut'], file)
-    // The key is read only in that job, by the checkout and the push step.
-    for (const job of jobs.filter((j) => !j.startsWith('  cut:'))) assert.doesNotMatch(job, /secrets\.RELEASE_TRAIN_KEY/, file)
+/** Runs a release.yml step script; returns { status, stdout, out, env } with $GITHUB_OUTPUT and $GITHUB_ENV read. */
+function step(name, dir, env) {
+  const [out, envFile] = [join(dir, '.out'), join(dir, '.env')]
+  writeFileSync(out, '')
+  writeFileSync(envFile, '')
+  const result = spawnSync('bash', ['-e', '-c', stepScript('.github/workflows/release.yml', name)], { cwd: dir, encoding: 'utf8', env: { ...process.env, ...env, GITHUB_OUTPUT: out, GITHUB_ENV: envFile } })
+  return { ...result, out: readFileSync(out, 'utf8'), env: readFileSync(envFile, 'utf8') }
+}
+
+test('Release takes a vX.Y.Z tag, or a release/vX.Y.Z branch as a rehearsal that never publishes', () => {
+  const kind = (REF, REF_TYPE) => step('A release tag, or a release branch to rehearse', tmp('ref'), { REF, REF_TYPE })
+  assert.equal(kind('v1.2.3', 'tag').out, 'tag=v1.2.3\nrehearsal=false\n')
+  assert.equal(kind('v1.2.3', 'tag').env, 'TAG=v1.2.3\n')
+  assert.equal(kind('release/v1.2.3', 'branch').out, 'tag=v1.2.3\nrehearsal=true\n')
+  // Anything else stops before it reaches a shell command or publishes.
+  for (const [ref, type] of [['main', 'branch'], ['v1.2.3', 'branch'], ['release/v1.2.3', 'tag'], ['release/v1.2.3-rc.1', 'branch'], ['release/v1.2', 'branch'], ['v1.2.3;id', 'tag'], ['v01.2.3', 'tag'], ['release/v1.2.3$(id)', 'branch']]) {
+    const result = kind(ref, type)
+    assert.equal(result.status, 1, `${type} ${ref}`)
+    assert.equal(result.out + result.env, '', `${type} ${ref}`)
   }
-  // A repo whose key is still a repository secret keeps working: the caller passes it in.
-  assert.match(read('reusable/release-train.yml'), /^ {6}RELEASE_TRAIN_KEY: \$\{\{ secrets\.RELEASE_TRAIN_KEY \}\}$/m)
+  const release = read('.github/workflows/release.yml')
+  assert.match(release, /^ {4}if: needs\.verify\.outputs\.baseline != 'true' && needs\.verify\.outputs\.rehearsal == 'false'$/m)
+  // The kit's own and the caller start on both.
+  for (const file of ['.github/workflows/release.yml', 'reusable/release.yml']) {
+    assert.match(read(file), /^ {2}push:\n {4}tags:\n {6}- "v\[0-9\]\*"\n(?: {4}#.*\n)* {4}branches:\n {6}- "release\/v\[0-9\]\+\.\[0-9\]\+\.\[0-9\]\+"$/m, file)
+  }
+})
+
+test('a rehearsal makes the tag on its own checkout only, and it reads as a release, not a baseline', () => {
+  const repo = makeRepo(tmp('rehearse'), { version: '1.2.3' })
+  const result = step('Release or baseline tag', repo, { TAG: 'v1.2.3', REHEARSAL: 'true', RELEASE_KIT: join(KIT, 'template/scripts/release-kit') })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.out, 'baseline=false\n')
+  assert.equal(run(repo, 'git', ['rev-parse', 'v1.2.3']), run(repo, 'git', ['rev-parse', 'HEAD']))
 })

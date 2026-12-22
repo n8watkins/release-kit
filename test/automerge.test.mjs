@@ -66,7 +66,7 @@ test('decide: auto-merge for patch and minor updates where checks are required, 
   assert.match(decide({ pr: pr(), update: { type: null, what: 'release-kit' }, repo: protectedRepo, event: 'pull_request' }).reason, /could not tell/)
   assert.match(decide({ pr: pr(), update: { type: 'downgrade', what: 'release-kit' }, repo: protectedRepo, event: 'pull_request' }).reason, /older version/)
   assert.equal(decide({ pr: pr(), update: { type: 'downgrade', what: 'release-kit' }, repo: freePrivate, event: 'workflow_run', checks: 'green' }).action, 'skip')
-  // The rollout bot's pull requests count only from its release-kit/ branch.
+  // Another bot's pull requests (the bots input) count only from a release-kit/ branch.
   const bots = ['dependabot[bot]', 'release-kit-bot[bot]']
   assert.equal(decide({ pr: pr({ author: 'release-kit-bot[bot]', headRef: 'release-kit/update' }), update: minor, repo: protectedRepo, event: 'pull_request', bots }).action, 'enable')
   assert.match(decide({ pr: pr({ author: 'release-kit-bot[bot]', headRef: 'feature' }), update: minor, repo: protectedRepo, event: 'pull_request', bots }).reason, /not a release-kit update/)
@@ -445,7 +445,7 @@ test('decide: a minor update waits out its days, a held package or an unpinned a
   assert.equal(go(update('patch', ['release-kit'])).action, 'wait')
   // An opening time that can't be read never skips the wait.
   assert.equal(go(update('minor', ['zod']), { createdAt: undefined }).action, 'wait')
-  // The rollout bot's kit update is governed by the rollout's soak, not this wait.
+  // The wait is for Dependabot's updates only.
   const kit = { type: 'minor', what: 'release-kit', parts: [{ name: 'release-kit', type: 'minor' }] }
   const bot = pr({ author: 'release-kit-bot[bot]', headRef: 'release-kit/update', createdAt: opened(0) })
   assert.equal(waitFor({ pr: bot, update: kit, policy, now }), null)

@@ -48,11 +48,11 @@ It lets the push through only when both hold:
 
 A release commit can't carry a code change past the guard, and a hand-made one is still blocked.
 When the release would push other commits too (work not yet on the remote), the guard blocks it, and `npm run release` goes through a release pull request instead, exactly as it does on a repo with rulesets: it pushes `release/vX.Y.Z`, opens the pull request, merges it once its checks pass, and tags the merged commit.
-The release train runs in GitHub Actions, where the guard stands aside; it also sets `RELEASE_KIT_RELEASE`.
+In GitHub Actions the guard stands aside.
 
 ### Before npm install
 
-In package mode the hook runs the kit from `node_modules`.
+The hook runs the kit from `node_modules`.
 Until `npm install` has run, a short fallback in the hook still blocks a push to `main` or `master` and a moved or deleted `v*` tag.
 
 ### The override
@@ -85,13 +85,15 @@ A repo whose hooks are run by lefthook, pre-commit, simple-git-hooks, its own `c
 ## The Direct push alarm
 
 `.github/workflows/direct-push.yml` runs on every push to a protected branch and on every `v*` tag push or deletion.
+apply installs it only where a direct push can get through: not in a repo whose branch rules refuse one from everyone, admins and deploy keys included.
+When gh can't tell, it is installed.
 It reads the push through the GitHub API with the workflow's own token; no pushed code is checked out or run.
 
 - **A force push** (`github.event.forced`) is reported.
 - **Each pushed commit** must have come from a merged pull request: `GET repos/{owner}/{repo}/commits/{sha}/pulls` must list one with `merged_at`.
   GitHub sometimes links a just-merged commit a few seconds late, so it looks up to four times, about a minute in all, before it reports a commit.
 - **Release commits pass**, by the same content test the guard uses (subject, one parent, the version in `package.json`, and only the version files and `CHANGELOG.md` changed).
-  That covers `npm run release -- --push` on an unprotected branch and the release train, whether it pushed with its deploy key or not, without trusting who pushed: a deploy key push names no person, and a commit's author can be anyone.
+  That covers `npm run release -- --push` on an unprotected branch, without trusting who pushed: a deploy key push names no person, and a commit's author can be anyone.
 - **A moved or deleted release tag**, and **a deleted protected branch**, are reported.
 
 A report fails the run, so it shows red on the commit and GitHub emails the pusher, and it opens one issue labeled `release-kit: direct push`, or comments on the open one, with the details and a link to the run.

@@ -1,6 +1,6 @@
 // Throwaway repos for the end-to-end tests.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -32,6 +32,36 @@ export function makeRepo(dir, { version = '1.0.0', scripts = { build: 'echo buil
   run(dir, 'git', ['add', '-A'])
   run(dir, 'git', ['commit', '-q', '-m', 'Initial commit'])
   return dir
+}
+
+/** The kit's scripts, run from this checkout the way node_modules/release-kit runs them. */
+export const SCRIPTS = join(KIT, 'template/scripts/release-kit')
+
+/**
+ * Applies the kit and "installs" this checkout, without a network: the hooks
+ * and npm run release find it in node_modules, and package.json has no
+ * dependency left, so npm ci works offline in a clean clone too. (apply.test
+ * runs the real install.) Returns what apply printed.
+ */
+export function adopt(dir, ...options) {
+  const out = run(KIT, 'node', ['apply.mjs', dir, ...options])
+  const path = join(dir, 'package.json')
+  const pkg = JSON.parse(readFileSync(path, 'utf8'))
+  delete pkg.devDependencies['release-kit']
+  if (!Object.keys(pkg.devDependencies).length) delete pkg.devDependencies
+  if (pkg.scripts['release:check']) pkg.scripts['release:check'] = pkg.scripts['release:check'].replace('release-kit check && ', '')
+  writeFileSync(path, `${JSON.stringify(pkg, null, 2)}\n`)
+  if (!existsSync(join(dir, 'package-lock.json'))) {
+    const { name, version } = pkg
+    writeFileSync(join(dir, 'package-lock.json'), `${JSON.stringify({ name, version, lockfileVersion: 3, requires: true, packages: { '': { name, version } } }, null, 2)}\n`)
+  }
+  if (!existsSync(join(dir, 'node_modules/.bin'))) {
+    mkdirSync(join(dir, 'node_modules/.bin'), { recursive: true })
+    symlinkSync(KIT, join(dir, 'node_modules/release-kit'))
+    symlinkSync('../release-kit/bin/release-kit.mjs', join(dir, 'node_modules/.bin/release-kit'))
+  }
+  if (!existsSync(join(dir, '.gitignore'))) writeFileSync(join(dir, '.gitignore'), 'node_modules\n')
+  return out
 }
 
 let counter = 0

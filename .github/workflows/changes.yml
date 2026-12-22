@@ -64,7 +64,7 @@ jobs:
           persist-credentials: false
 
       # Called from another repo: run the kit's scripts at the exact commit the
-      # caller pinned. A vendored copy runs the repo's own scripts/release-kit.
+      # caller pinned. In release-kit itself, run this checkout's own.
       - name: Fetch the release-kit scripts
         if: job.workflow_repository != '' && job.workflow_repository != github.repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

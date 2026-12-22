@@ -9,7 +9,7 @@
 # "security": { "onPullRequest": true } turns them back on (apply passes it
 # as the pull-requests input). The job is skipped, at no cost, before a runner starts.
 #
-# Vendored into a repo by apply.mjs, or called from n8watkins/release-kit:
+# Other repos call it from here (reusable/ has the callers apply writes):
 #   uses: n8watkins/release-kit/.github/workflows/security.yml@vX.Y.Z
 name: Security scan
 
@@ -53,7 +53,7 @@ jobs:
           persist-credentials: false
 
       # Called from another repo: run the kit's gate at the exact commit the
-      # caller pinned. A vendored copy runs the repo's own scripts/release-kit.
+      # caller pinned. In release-kit itself, run this checkout's own.
       - name: Fetch the release-kit scripts
         if: job.workflow_repository != '' && job.workflow_repository != github.repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

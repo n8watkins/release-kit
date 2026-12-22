@@ -1,6 +1,11 @@
 # release-kit: published by pushing a vX.Y.Z tag (npm run release -- --push),
 # or by running this workflow on a tag ("Run workflow", "Use workflow from":
-# the tag), which is how the release train starts it.
+# the tag).
+#
+# On a release/vX.Y.Z branch it is a rehearsal: npm run release -- --push puts
+# the release commit there first, so the clean install and every check below
+# pass on this runner before the tag is public. Nothing is published then.
+#
 # Verify, then publish, as two jobs: only the publish job can write to the repo.
 #
 # Safe to run again. When a run fails, fix the cause and use "Re-run failed
@@ -8,7 +13,7 @@
 # 14-day artifacts, use "Run workflow" from main with the tag as input. A
 # release that already exists is finished, not duplicated (publish.mjs).
 #
-# Vendored into a repo by apply.mjs, or called from n8watkins/release-kit:
+# Other repos call it from here (reusable/ has the callers apply writes):
 #   uses: n8watkins/release-kit/.github/workflows/release.yml@vX.Y.Z
 name: Release
 
@@ -16,6 +21,8 @@ on:
   push:
     tags:
       - "v[0-9]*"
+    branches:
+      - "release/v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
     inputs:
       tag:
@@ -36,30 +43,41 @@ concurrency:
   group: release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
-env:
-  TAG: ${{ inputs.tag || github.ref_name }}
-
 jobs:
   verify:
     name: Verify and build
     # Forks build nothing here: only the upstream repo publishes. apply.mjs
-    # names the repo in a vendored copy; a called copy skips any fork.
+    # names the repo in the caller; a direct run skips any fork.
     if: ${{ !github.event.repository.fork }} # release-kit: fork guard
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
       baseline: ${{ steps.kind.outputs.baseline }}
+      rehearsal: ${{ steps.tag.outputs.rehearsal }}
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       # Tag names reach the shell only through $TAG, and only once they are
       # known to be plain vX.Y.Z.
-      - name: A release tag
+      - name: A release tag, or a release branch to rehearse
+        id: tag
         env:
+          REF: ${{ inputs.tag || github.ref_name }}
           REF_TYPE: ${{ inputs.tag && 'tag' || github.ref_type }}
         run: |
-          if [ "$REF_TYPE" != "tag" ] || ! printf '%s' "$TAG" | grep -Eqx 'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'; then
-            echo "::error::Release runs on a vX.Y.Z tag; this is the $REF_TYPE '$TAG'."
+          tag=$REF
+          rehearsal=false
+          if [ "$REF_TYPE" = branch ] && [ "${REF#release/v}" != "$REF" ]; then
+            tag=${REF#release/}
+            rehearsal=true
+          fi
+          if { [ "$REF_TYPE" != tag ] && [ "$rehearsal" != true ]; } || ! printf '%s' "$tag" | grep -Eqx 'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'; then
+            echo "::error::Release runs on a vX.Y.Z tag or a release/vX.Y.Z branch; this is the $REF_TYPE '$REF'."
             exit 1
           fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "rehearsal=$rehearsal" >> "$GITHUB_OUTPUT"
+          if [ "$rehearsal" = true ]; then echo "::notice::Rehearsing $tag: every check runs, nothing is published."; fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,7 +85,7 @@ jobs:
           fetch-depth: 0 # the notes need the previous tag
 
       # Called from another repo: run the kit's scripts at the exact commit the
-      # caller pinned. A vendored copy runs the repo's own scripts/release-kit.
+      # caller pinned. In release-kit itself, run this checkout's own.
       - name: Fetch the release-kit scripts
         if: job.workflow_repository != '' && job.workflow_repository != github.repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,9 +123,16 @@ jobs:
       # but don't publish a release for it.
       - name: Release or baseline tag
         id: kind
+        env:
+          REHEARSAL: ${{ steps.tag.outputs.rehearsal }}
         run: |
-          # checkout can store the pushed tag as a lightweight tag; fetch the annotated one.
-          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          if [ "$REHEARSAL" = true ]; then
+            # The tag isn't on GitHub yet: make it here, on this commit only.
+            git tag "$TAG"
+          else
+            # checkout can store the pushed tag as a lightweight tag; fetch the annotated one.
+            git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          fi
           node "$RELEASE_KIT/release.mjs" --tag-kind "$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Tag matches every version file
@@ -134,6 +159,7 @@ jobs:
         run: node "$RELEASE_KIT/notes.mjs" --to "$TAG" > release-notes.md
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.tag.outputs.rehearsal != 'true'
         with:
           name: release
           path: |
@@ -146,11 +172,13 @@ jobs:
   publish:
     name: Publish the GitHub Release
     needs: verify
-    if: needs.verify.outputs.baseline != 'true'
+    if: needs.verify.outputs.baseline != 'true' && needs.verify.outputs.rehearsal == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
     steps:
       # The scripts from the same commit as this workflow file: the kit's at the
       # pinned ref when called from another repo, else the repo's own copy.

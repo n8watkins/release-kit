@@ -21,16 +21,10 @@
         ]
       }
     },
-    "workflows": { "description": "How the workflows reach the kit.", "enum": ["package", "reusable", "vendored"] },
-    "train": {
-      "description": "The release train: when it runs (UTC cron) and the workflows it runs on its release commit.",
-      "type": "object",
-      "properties": {
-        "schedule": { "type": "string" },
-        "checks": { "type": "array", "items": { "type": "string", "pattern": "^[\\w.-]+\\.ya?ml$" } }
-      }
-    },
-    "repository": { "description": "owner/repo: the one repo whose Release and train jobs run.", "type": "string", "pattern": "^[\\w.-]+/[\\w.-]+$" },
+    "level": { "description": "How much of the kit the repo runs. release (the default): versioned releases. light: only the commit check, the secret scan and dependency updates, for websites and experiments.", "enum": ["release", "light"], "default": "release" },
+    "branchRules": { "description": "GitHub's branch rules refuse direct pushes for everyone, so the Direct push alarm isn't written. apply reads it with gh on every run.", "type": "boolean" },
+    "squashOnly": { "description": "The repo takes only squash merges, so a pull request is checked by its title alone. apply sets it from GitHub's settings when it isn't there; a value that is there stays.", "type": "boolean" },
+    "repository": { "description": "owner/repo: the one repo whose Release job runs.", "type": "string", "pattern": "^[\\w.-]+/[\\w.-]+$" },
     "visibility": { "enum": ["public", "private"] },
     "branches": { "description": "The branches releases are cut from (default main, master).", "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
     "stable": { "description": "true: a 0.y.z repo may reach 1.0.0, and breaking changes bump major.", "type": "boolean" },

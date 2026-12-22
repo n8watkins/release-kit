@@ -6,10 +6,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { KIT, attempt, commit, makeRepo, run, tmp } from './helpers.mjs'
+import { SCRIPTS, adopt, attempt, commit, makeRepo, run, tmp } from './helpers.mjs'
 import { judge, readiness, requiredChecks, timeoutReason } from '../template/scripts/release-kit/release-pr.mjs'
 
-const SCRIPTS = 'scripts/release-kit'
 
 // Rejects any update of main, like a ruleset with a pull_request rule.
 const PRE_RECEIVE = `#!/bin/sh
@@ -115,7 +114,7 @@ function setup() {
   run(root, 'git', ['init', '-q', '--bare', '-b', 'main', 'remote.git'])
   const remote = join(root, 'remote.git')
   const repo = makeRepo(join(root, 'repo'), { version: '1.0.0' })
-  run(KIT, 'node', ['apply.mjs', repo, '--vendored'])
+  adopt(repo)
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'chore: adopt release-kit'])
   run(repo, 'git', ['remote', 'add', 'origin', remote])

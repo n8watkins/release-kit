@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Checks commit messages against Conventional Commits.
+// Checks commit messages against Conventional Commits. A wrong type or format
+// fails; a header over 100 characters only warns (an annotation in CI).
 //
 //   node scripts/release-kit/commit-msg.mjs <file>          (the commit-msg hook)
 //   node scripts/release-kit/commit-msg.mjs --range a..b    (CI: every commit in a range)
@@ -7,7 +8,7 @@
 //       (CI: a pull request title, which a squash merge makes the commit on
 //       main; with --pr, as GitHub commits it, with " (#number)" appended)
 import { readFileSync } from 'node:fs'
-import { lint } from './conventional.mjs'
+import { lengthWarning, lint } from './conventional.mjs'
 import { checkArgs } from './cli.mjs'
 import { commitsBetween, git, isBot, isMain } from './git.mjs'
 
@@ -35,6 +36,12 @@ function commentChar() {
   }
 }
 
+/** Prints a warning, as an annotation on the run in GitHub Actions. Never fails the check. */
+function warn(text) {
+  console.error(`release-kit: warning: ${text}`)
+  if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=Long commit header::${text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`)
+}
+
 if (isMain(import.meta.url)) {
   checkArgs(process.argv.slice(2), { name: 'commit-msg', url: import.meta.url, values: ['range', 'title', 'pr'], positionals: 1 })
   const rangeAt = process.argv.indexOf('--range')
@@ -45,25 +52,32 @@ if (isMain(import.meta.url)) {
     // The title as typed: no comment stripping, a title can start with "#".
     const title = readFileSync(process.argv[titleAt + 1], 'utf8').replace(/\r?\n$/, '')
     // GitHub's squash merge appends " (#12)" unless the title ends with it, so
-    // a title that fits by itself can still make a header that is too long.
+    // the length counts the header main gets.
     const pr = process.argv.includes('--pr') ? process.argv[process.argv.indexOf('--pr') + 1] : undefined
     const merged = /^\d+$/.test(pr ?? '') && !title.trimEnd().endsWith(`(#${pr})`) ? `${title} (#${pr})` : title
-    let problem = title.includes('\n') ? 'a title is one line' : lint(merged)
-    if (problem && merged !== title && !lint(title)) problem = `${problem} once the squash merge adds " (#${pr})"`
+    const problem = title.includes('\n') ? 'a title is one line' : lint(merged)
     if (problem) {
       console.error(`Pull request title check failed (a squash merge makes the title the commit message on main; see RELEASING.md):\n  - "${title}": ${problem}`)
       process.exit(1)
     }
+    const long = lengthWarning(merged)
+    if (long) warn(`the title "${title}": ${long}${merged !== title ? ` (counting the " (#${pr})" a squash merge adds)` : ''}`)
   } else if (rangeAt !== -1) {
     const [from, to] = (process.argv[rangeAt + 1] ?? '').split('..')
     for (const commit of commitsBetween(from || null, to || 'HEAD')) {
       if (isBot(commit.author)) continue
+      const named = `${commit.hash.slice(0, 7)} "${commit.message.split('\n')[0]}"`
       const problem = lint(commit.message)
-      if (problem) failures.push(`${commit.hash.slice(0, 7)} "${commit.message.split('\n')[0]}": ${problem}`)
+      if (problem) failures.push(`${named}: ${problem}`)
+      const long = !problem && lengthWarning(commit.message)
+      if (long) warn(`${named}: ${long}`)
     }
   } else if (process.argv[2]) {
-    const problem = lint(messageFromFile(readFileSync(process.argv[2], 'utf8'), commentChar()))
+    const message = messageFromFile(readFileSync(process.argv[2], 'utf8'), commentChar())
+    const problem = lint(message)
     if (problem) failures.push(problem)
+    const long = !problem && lengthWarning(message)
+    if (long) warn(long)
   }
 
   if (failures.length) {

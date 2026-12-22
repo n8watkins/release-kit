@@ -3,24 +3,18 @@
 //
 //   node apply.mjs <path/to/repo> [options]
 //
-//   --train              also add the release train: a scheduled workflow that
-//                        cuts a release when user-facing work has landed
-//   --schedule "<cron>"  when the train runs (UTC; default "0 16 * * 1", Mondays 16:00)
-//   --train-checks <a.yml,b.yml>
-//                        workflows the train runs on its release commit before
-//                        pushing it to main: the ones branch protection requires
-//   --no-train           remove the release train
-//   --package            (the default) release-kit is a dev dependency pinned to a
-//                        tag: the hook and npm run release run it from node_modules,
-//                        the workflows call the kit at the same tag, and Dependabot
-//                        opens an update PR when the kit releases
-//   --reusable           workflows call one pinned copy in the release-kit repo;
-//                        the scripts are copied into scripts/release-kit/
-//   --vendored           workflows carry the steps; the scripts are copied
+//   --level <release|light>
+//                        how much of the kit the repo runs. release (what a repo
+//                        that never chose has): versioned releases, for apps,
+//                        extensions, command-line tools and libraries. light: only
+//                        the commit check, the secret scan and dependency updates,
+//                        for websites and experiments; it takes the release and
+//                        security scan files the kit wrote away again, and going back to
+//                        release restores them
 //   --kit-ref <ref>      the release-kit tag or commit to pin (default vX.Y.Z of this kit)
 //   --repository <owner/repo>
-//                        the upstream repo, the only one whose Release and
-//                        train workflows run (default: .release.json
+//                        the upstream repo, the only one whose Release
+//                        workflow runs (default: .release.json
 //                        "repository", else the upstream or origin remote)
 //   --visibility <public|private>
 //                        whether the repo is public or private (default: what gh
@@ -28,23 +22,30 @@
 //                        skips work that costs runner minutes
 //   --force              replace workflows with the same name the kit didn't write
 //   --json               print the report as JSON (the files added, changed and
-//                        removed, what was done, and the notes), for the rollout bot
+//                        removed, what was done, and the notes)
 //   --check              a dry run that writes nothing: print each file apply would
 //                        add, change or remove, and exit 1 when any differs (0 when
 //                        the repo has what this kit version writes); with --json,
 //                        the same report as JSON
 //
+// release-kit is a dev dependency pinned to a tag: the hooks and npm run release
+// run it from node_modules, the workflows call the kit's at the same tag, and
+// Dependabot opens an update pull request when the kit releases.
+//
 // The choices are saved in .release.json, so re-running with no options keeps
-// them (a repo applied before package mode existed moves to it). Kit-owned
-// files (scripts/release-kit/, the workflows, the hook, RELEASING.md) are
-// overwritten on every run, so re-running upgrades a repo.
-// package.json scripts and agent instructions are merged, never replaced.
+// them. The kit's own files (the workflows that start with "# release-kit", the
+// hooks, RELEASING.md) are overwritten on every run, so re-running upgrades a
+// repo; the notes name each one that had changes of the repo's own. A file the
+// kit no longer needs is deleted only when it is exactly what some version of
+// the kit wrote (known-files.mjs); one the repo changed stays, and the notes say
+// so. package.json scripts and agent instructions are merged, never replaced.
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { entryIn, entryLabel, entryProblem, readVersion, versionFilesProblems } from './template/scripts/release-kit/versions.mjs'
-import { VISIBILITIES, detectVisibility } from './template/scripts/release-kit/settings.mjs'
+import { LEVELS, VISIBILITIES, detectRules, detectVisibility, levelOf } from './template/scripts/release-kit/settings.mjs'
+import { unchangedFromKit } from './template/scripts/release-kit/known-files.mjs'
 import { checkArgs } from './template/scripts/release-kit/cli.mjs'
 import { autoMergePolicy } from './template/scripts/release-kit/automerge.mjs'
 import { dependabotPolicy, ignoreMajorLines, ignoresMajor } from './template/scripts/release-kit/dependabot.mjs'
@@ -53,37 +54,48 @@ const KIT = dirname(fileURLToPath(import.meta.url))
 const kitPackage = JSON.parse(readFileSync(join(KIT, 'package.json'), 'utf8'))
 const KIT_VERSION = kitPackage.version
 const KIT_REPO = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(kitPackage.repository?.url ?? '')?.[1] ?? 'n8watkins/release-kit'
-// The rollout bot (adopters.json, .github/workflows/rollout.yml): the GitHub
-// App that opens a release-kit/update pull request in each repo on a release.
-const ROLLOUT_BOT = 'release-kit-bot-n8watkins[bot]'
 const TEMPLATE = join(KIT, 'template')
 const REUSABLE = join(KIT, 'reusable')
 const MARKER = 'release-kit'
-const DEFAULT_SCHEDULE = '0 16 * * 1'
-const SCHEDULE_LINE = /- cron: "[^"\n]*" # release-kit: schedule/
 // The push trigger of commits.yml: main and master, plus the branches releases
 // are cut from (.release.json "branches"), so release commits get checked too.
 const BRANCHES_LINE = /^( {4}branches: )\[main, master\]$/m
-// The fork guard on the Release and train jobs: only the upstream repo publishes.
+// The fork guard on the Release job: only the upstream repo publishes.
 const FORK_GUARD_LINE = /^( {4})if: .* # release-kit: fork guard$/m
 const SLUG = /^[\w.-]+\/[\w.-]+$/
-// The Direct push alarm's release branches (reusable caller), and its delete filter (vendored copy).
+// The Direct push alarm's release branches.
 const ALARM_BRANCHES_LINE = /^( {6}branches: )"[^"\n]*"( # release-kit: branches)$/m
-const ALARM_DELETE_FILTER = "format(',main,master,{0},'"
-// The security scan's pull request setting: the caller's input, or the vendored copy's default.
+// The security scan's pull request setting.
 const SECURITY_LINE = /^( {6}pull-requests: )\S+( # release-kit: security on pull requests)$/m
+// Whether a pull request is checked by its title alone (.release.json "squashOnly").
+const SQUASH_LINE = /^( {6}squash-only: )\S+( # release-kit: squash only)$/m
 // When the auto-merge workflow looks again at update pull requests that wait (UTC, daily).
 const AUTO_MERGE_SCHEDULE = '37 7 * * *'
 const NPMRC_NOTE ='# release-kit: npm 12 installs git dependencies (the kit is one) only when allowed.'
 
 const argv = process.argv.slice(2)
+// Options from before 3.0.0 say what became of them instead of "unknown option".
+const RETIRED = {
+  train: 'the release train is retired: a release is cut by hand, with npm run release -- --push',
+  schedule: 'the release train is retired, so there is no schedule',
+  'train-checks': 'the release train is retired: npm run release -- --push has GitHub check the release commit before it is tagged',
+  'no-train': 'the release train is retired: a plain apply removes its workflow and its setting',
+  package: 'the kit always installs as a dev dependency now: leave the option out',
+  reusable: 'the reusable mode is retired: a plain apply installs the kit as a dev dependency',
+  vendored: 'the vendored mode is retired: a plain apply installs the kit as a dev dependency',
+}
+for (const [name, why] of Object.entries(RETIRED)) {
+  if (!argv.includes(`--${name}`)) continue
+  console.error(`apply: --${name}: ${why} (docs/UPGRADES.md in release-kit)`)
+  process.exit(1)
+}
 // An unknown option (--dry-run for --check, say) stops here instead of
 // applying the kit for real.
 checkArgs(argv, {
   name: 'apply',
   url: import.meta.url,
-  flags: ['train', 'no-train', 'package', 'reusable', 'vendored', 'force', 'json', 'check'],
-  values: ['schedule', 'kit-ref', 'train-checks', 'repository', 'visibility'],
+  flags: ['force', 'json', 'check'],
+  values: ['level', 'kit-ref', 'repository', 'visibility'],
   positionals: 1,
 })
 const has = (name) => argv.includes(`--${name}`)
@@ -96,23 +108,16 @@ function valueOf(name) {
 }
 function usage(problem) {
   if (problem) console.error(`apply: ${problem}`)
-  console.error('usage: node apply.mjs <path/to/repo> [--train] [--schedule "<cron>"] [--train-checks <a.yml,b.yml>] [--no-train] [--package | --reusable | --vendored] [--kit-ref <ref>] [--repository <owner/repo>] [--visibility public|private] [--force] [--json] [--check]')
+  console.error('usage: node apply.mjs <path/to/repo> [--level release|light] [--kit-ref <ref>] [--repository <owner/repo>] [--visibility public|private] [--force] [--json] [--check]')
   process.exit(1)
 }
 
-const valued = new Set(['--schedule', '--kit-ref', '--train-checks', '--repository', '--visibility'])
+const valued = new Set(['--level', '--kit-ref', '--repository', '--visibility'])
 const repo = argv.find((a, i) => !a.startsWith('--') && !valued.has(argv[i - 1]))
 if (!repo || !existsSync(join(repo, 'package.json'))) usage('the repo needs a package.json')
 const force = has('force')
-if (['package', 'reusable', 'vendored'].filter(has).length > 1) usage('pick one of --package, --reusable and --vendored')
-if (has('train') && has('no-train')) usage('pick one of --train and --no-train')
-const schedule = valueOf('schedule')
-const trainChecks = valueOf('train-checks')?.split(',').map((s) => s.trim()).filter(Boolean)
-if (trainChecks?.some((file) => !/^[\w.-]+\.ya?ml$/.test(file))) usage(`--train-checks takes workflow file names, like ci.yml,commits.yml`)
-if (trainChecks && has('no-train')) usage('--train-checks turns the train on; drop --no-train')
-if (schedule !== undefined && has('no-train')) usage('--schedule turns the train on; drop --no-train')
-// Five cron fields, nothing that could break out of the YAML string.
-if (schedule !== undefined && !/^[\d*/,A-Za-z-]+( [\d*/,A-Za-z-]+){4}$/.test(schedule)) usage(`"${schedule}" is not a five-field cron schedule`)
+const levelFlag = valueOf('level')
+if (levelFlag !== undefined && !LEVELS.includes(levelFlag)) usage(`--level takes release or light, not "${levelFlag}"`)
 const kitRef = valueOf('kit-ref') ?? `v${KIT_VERSION}`
 if (!/^[\w./-]+$/.test(kitRef)) usage(`"${kitRef}" is not a tag, branch or commit`)
 const repositoryFlag = valueOf('repository')
@@ -167,16 +172,19 @@ function list(dir) {
 // 0. The repo's choices, saved in .release.json.
 const hadConfig = exists('.release.json')
 const config = hadConfig ? JSON.parse(read('.release.json')) : {}
-for (const mode of ['package', 'reusable', 'vendored']) if (has(mode)) config.workflows = mode
-// Repos applied before package mode existed had no setting (vendored): they move to it.
-if (!['package', 'reusable', 'vendored'].includes(config.workflows)) config.workflows = 'package'
-if (has('no-train')) delete config.train
-else if (has('train') || schedule !== undefined || trainChecks) {
-  config.train = { ...config.train, schedule: schedule ?? config.train?.schedule ?? DEFAULT_SCHEDULE }
-  if (trainChecks) config.train.checks = trainChecks
-}
-// The upstream repo: the only one whose Release and train jobs run, so a fork
-// that pushes a tag or runs the train publishes nothing. Saved, so a rerun in
+// Settings from before 3.0.0: the kit has one way to install, a dev dependency,
+// and no release train.
+const { workflows: oldMode, train: oldTrain } = config
+for (const key of ['workflows', 'train']) delete config[key]
+if (['reusable', 'vendored'].includes(oldMode)) done.push(`.release.json: the ${oldMode} mode is retired, so the repo moves to the dev dependency`)
+if (oldTrain !== undefined) done.push('.release.json: the release train is retired, so its setting is gone (cut releases with npm run release -- --push)')
+// How much of the kit the repo runs; a repo that never chose has releases.
+if (config.level !== undefined && !LEVELS.includes(config.level)) skipped.push(`.release.json "level" must be release or light, not ${JSON.stringify(config.level)}: using release`)
+const wasLight = config.level === 'light'
+config.level = levelFlag ?? levelOf(config)
+const light = config.level === 'light'
+// The upstream repo: the only one whose Release job runs, so a fork that pushes
+// a tag publishes nothing. Saved, so a rerun in
 // a fork's clone still names the upstream.
 if (repositoryFlag) config.repository = repositoryFlag
 else if (typeof config.repository !== 'string' || !SLUG.test(config.repository)) {
@@ -198,17 +206,28 @@ else {
   }
 }
 const forkGuard = config.repository ? `github.repository == '${config.repository}'` : '${{ !github.event.repository.fork }}'
-const packaged = config.workflows === 'package'
-// Package mode calls the kit's workflows at the pinned tag, like reusable mode.
-const reusable = config.workflows !== 'vendored'
-const train = config.train ? { schedule: config.train.schedule ?? DEFAULT_SCHEDULE, checks: config.train.checks ?? [] } : null
+// What GitHub's rules already do, read with gh and saved like the visibility, so
+// a run that can't ask (CI, offline) decides the same way.
+const rules = detectRules(config.repository, (Array.isArray(config.branches) ? config.branches : []).filter((b) => typeof b === 'string' && b))
+if (rules.branchRules !== null) config.branchRules = rules.branchRules
+else if (typeof config.branchRules !== 'boolean') delete config.branchRules
+// "squashOnly": true checks a pull request by its title alone. A choice stays:
+// one in .release.json, or one made by hand in commits.yml before apply knew the key.
+if (typeof config.squashOnly !== 'boolean') {
+  delete config.squashOnly
+  const commits = '.github/workflows/commits.yml'
+  if (exists(commits) && /^ {6}squash-only: true\b/m.test(read(commits))) config.squashOnly = true
+  else if (rules.squashOnly) config.squashOnly = true
+}
+if (config.squashOnly && rules.squashOnly === false) skipped.push('.release.json "squashOnly" is true, so a pull request is checked by its title alone, but GitHub also lets this repo merge or rebase, which puts the unchecked commits on the branch: allow only squash merges (Settings, General, Pull Requests), or set "squashOnly": false')
 const pushBranches = [...new Set(['main', 'master', ...(Array.isArray(config.branches) ? config.branches : []).filter((b) => typeof b === 'string' && b)])]
 // A branch name as a YAML flow item and a GitHub branch filter: plain when it
 // can be, else single-quoted with the filter's pattern characters escaped.
 const branchFilter = (b) => /^[\w./-]+$/.test(b) ? b : `'${b.replace(/[*?+[\]!\\]/g, '\\$&').replaceAll("'", "''")}'`
 
-// Files that also carry the version, detected on the first run.
-if (!hadConfig) {
+// Files that also carry the version, detected on the first run (a repo without
+// releases needs none; one that starts releasing gets them then).
+if (!light && (!hadConfig || (wasLight && config.versionFiles === undefined))) {
   // A Tauri app keeps it in tauri.conf.json, Cargo.toml and Cargo.lock too;
   // one in a subfolder (app/) has its own package.json and lock there as well.
   const tauri = ['src-tauri', 'app/src-tauri'].flatMap((dir) => ['tauri.conf.json', 'Cargo.toml', 'Cargo.lock'].map((f) => `${dir}/${f}`))
@@ -235,12 +254,12 @@ if (!hadConfig) {
     }
   }
 }
-config.versionFiles ??= []
+if (!light) config.versionFiles ??= []
 // Every entry must be well formed, and every version file must say what
 // package.json says, or the first release or tag check fails.
-for (const problem of versionFilesProblems(config.versionFiles, repo)) skipped.push(`.release.json versionFiles: ${problem}`)
+for (const problem of light ? [] : versionFilesProblems(config.versionFiles, repo)) skipped.push(`.release.json versionFiles: ${problem}`)
 const pkgVersion = JSON.parse(read('package.json')).version
-for (const entry of Array.isArray(config.versionFiles) ? config.versionFiles : []) {
+for (const entry of !light && Array.isArray(config.versionFiles) ? config.versionFiles : []) {
   if (entryProblem(entry)) continue
   let found
   try {
@@ -255,13 +274,6 @@ const { versionFiles, ...choices } = config
 write('.release.json', `${JSON.stringify({ versionFiles, ...choices }, null, 2)}\n`)
 
 // 1. Kit-owned files.
-function* walk(dir) {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) yield* walk(path)
-    else yield path
-  }
-}
 // Every workflow the kit has ever written starts with a "# release-kit" comment.
 // A repo's own workflow that only mentions the kit (one that runs npx
 // release-kit in a build, say) is the repo's, and stays.
@@ -271,11 +283,39 @@ function writeWorkflow(path, content) {
     skipped.push(`${path} exists and isn't from the kit (rerun with --force to replace it)`)
     return
   }
+  noteOverwrite(path, content)
   write(path, content)
   done.push(path)
 }
+/** Says so when an upgrade replaces the repo's own changes to a kit file; git has them. */
+function noteOverwrite(path, content) {
+  if (!exists(path) || read(path) === content || unchangedFromKit(basename(path), read(path)) !== false) return
+  // The squash-only choice older callers took by hand is in .release.json now.
+  const asShipped = `    # Uncomment when the repo allows only squash merges: a pull request is then
+    # checked by its title, not by the commits inside it (a squash merge drops them).
+    # with:
+    #   squash-only: true`
+  if (unchangedFromKit(basename(path), read(path).replace(/^(?: {4}#.*\n)* {4}with:\n {6}squash-only: true.*$/m, asShipped))) return
+  skipped.push(`${path} had changes of the repo's own, which this version replaced: look at git diff -- ${path} and bring back what you need (a workflow without the "# release-kit" first line is the repo's, and apply leaves it alone)`)
+}
+/**
+ * Deletes a file the kit wrote and the repo doesn't need any more, or, when it
+ * isn't exactly what the kit wrote, leaves it and says so. `lost`: what stops
+ * running, said either way, so no check goes away silently.
+ */
+function retire(path, lost) {
+  if (!exists(path)) return
+  if (path.endsWith('.yml') && !ownedByKit(path)) {
+    skipped.push(`${path} is the repo's own, so it stays, but ${lost}: delete it by hand if it has no use`)
+  } else if (!unchangedFromKit(basename(path), read(path))) {
+    skipped.push(`${path} has changes of the repo's own, so it stays, but ${lost}: delete it by hand if it has no use`)
+  } else {
+    remove(path)
+    done.push(`${path} removed: ${lost}`)
+  }
+}
 
-// The commit-msg hook in package mode: the kit from node_modules, skipped
+// The commit-msg hook: the kit from node_modules, skipped
 // (with a note) until npm install has run; CI checks every commit either way.
 const PACKAGE_HOOK = `# release-kit: reject commit messages that aren't Conventional Commits.
 kit="$(git rev-parse --show-toplevel)/node_modules/.bin/release-kit"
@@ -285,7 +325,7 @@ if [ ! -x "$kit" ]; then
 fi
 exec "$kit" commit-msg "$1"
 `
-// The pre-push guard in package mode: the kit from node_modules. Before npm
+// The pre-push guard: the kit from node_modules. Before npm
 // install it still blocks the obvious (a push to main or master, a moved or
 // deleted v* tag), without the release flow's exception.
 const PACKAGE_PRE_PUSH = `# release-kit: pre-push guard. Blocks pushing straight to, force pushing or
@@ -309,8 +349,8 @@ fi
 `
 const HOOKS = { 'commit-msg': PACKAGE_HOOK, 'pre-push': PACKAGE_PRE_PUSH }
 const HOOK_LINES = {
-  'commit-msg': packaged ? 'npx --no-install release-kit commit-msg "$1"' : 'node scripts/release-kit/commit-msg.mjs "$1"',
-  'pre-push': packaged ? 'npx --no-install release-kit pre-push "$@"' : 'node scripts/release-kit/guard.mjs "$@"',
+  'commit-msg': 'npx --no-install release-kit commit-msg "$1"',
+  'pre-push': 'npx --no-install release-kit pre-push "$@"',
 }
 // A hook file the kit may write: missing, or one it wrote before.
 const kitHook = (path) => !exists(path) || /^(#!.*\n)?# release-kit/.test(read(path))
@@ -320,72 +360,59 @@ const pkg = JSON.parse(read('package.json'))
 // tab), so apply changes only what it means to and a rerun finds no drift.
 const pkgIndent = /^([ \t]+)"/m.exec(read('package.json'))?.[1] ?? '  '
 const hookManager = usesHusky ? null : otherHooks()
-for (const source of walk(TEMPLATE)) {
-  const path = relative(TEMPLATE, source)
-  if (path === 'AGENTS.release.md') continue
+
+/** A caller of the kit's workflow, with what this repo sets filled in. */
+function caller(name) {
+  const extra = pushBranches.filter((b) => !['main', 'master'].includes(b))
+  return readFileSync(join(REUSABLE, name), 'utf8')
+    .replaceAll('KIT_REPO', KIT_REPO)
+    .replaceAll('@KIT_REF', /^[0-9a-f]{40}$/.test(kitRef) ? `@${kitRef} # release-kit ${KIT_VERSION}` : `@${kitRef}`)
+    .replace(FORK_GUARD_LINE, `$1if: ${forkGuard} # release-kit: fork guard`)
+    .replace(BRANCHES_LINE, `$1[${pushBranches.map(branchFilter).join(', ')}]`)
+    .replace(ALARM_BRANCHES_LINE, `$1${JSON.stringify(extra.join(','))}$2`)
+    .replace(SECURITY_LINE, `$1${typeof config.security?.onPullRequest === 'boolean' ? config.security.onPullRequest : 'auto'}$2`)
+    .replace(SQUASH_LINE, `$1${config.squashOnly === true}$2`)
+}
+const WORKFLOWS = '.github/workflows'
+writeWorkflow(`${WORKFLOWS}/commits.yml`, caller('commits.yml'))
+retire(`${WORKFLOWS}/release-train.yml`, 'the release train is retired, so nothing releases on a schedule (npm run release -- --push does, by hand)')
+if (light) {
+  retire(`${WORKFLOWS}/release.yml`, 'the light level has no releases, so a pushed vX.Y.Z tag publishes nothing')
+  retire(`${WORKFLOWS}/security.yml`, 'the light level has no weekly OSV scan (Dependabot alerts still report known vulnerabilities, but not malicious packages)')
+  retire('RELEASING.md', 'the light level has no releases, and the commit rules are in the agent instructions')
+} else {
+  writeWorkflow(`${WORKFLOWS}/release.yml`, caller('release.yml'))
+  writeWorkflow(`${WORKFLOWS}/security.yml`, caller('security.yml'))
+  const releasing = readFileSync(join(TEMPLATE, 'RELEASING.md'), 'utf8')
+  noteOverwrite('RELEASING.md', releasing)
+  write('RELEASING.md', releasing)
+  done.push('RELEASING.md')
+}
+// The Direct push alarm is for a repo whose branch rules let a direct push
+// through. Unknown counts as that: more checks, never fewer.
+if (config.branchRules === true) {
+  retire(`${WORKFLOWS}/direct-push.yml`, "GitHub's branch rules already refuse direct pushes here, so the Direct push alarm has nothing to report")
+} else writeWorkflow(`${WORKFLOWS}/direct-push.yml`, caller('direct-push.yml'))
+
+for (const name of Object.keys(HOOKS)) {
   // A husky repo gets the hook in .husky/ instead (below); a repo with
   // another hook manager wires it in itself.
-  if ((usesHusky || hookManager) && path.startsWith('.githooks/')) continue
-  if (path.startsWith('.github/workflows/')) {
-    const name = path.slice('.github/workflows/'.length)
-    if (name === 'release-train.yml' && !train) {
-      if (ownedByKit(path)) {
-        remove(path)
-        done.push(`${path} removed (no release train)`)
-      }
-      continue
-    }
-    let content = reusable
-      ? readFileSync(join(REUSABLE, name), 'utf8')
-        .replaceAll('KIT_REPO', KIT_REPO)
-        .replaceAll('@KIT_REF', /^[0-9a-f]{40}$/.test(kitRef) ? `@${kitRef} # release-kit ${KIT_VERSION}` : `@${kitRef}`)
-      : readFileSync(source, 'utf8')
-    if (train) content = content.replace(SCHEDULE_LINE, `- cron: "${train.schedule}" # release-kit: schedule`)
-    content = content.replace(FORK_GUARD_LINE, `$1if: ${forkGuard} # release-kit: fork guard`)
-    if (name === 'commits.yml' || name === 'direct-push.yml') content = content.replace(BRANCHES_LINE, `$1[${pushBranches.map(branchFilter).join(', ')}]`)
-    if (name === 'direct-push.yml') {
-      const extra = pushBranches.filter((b) => !['main', 'master'].includes(b))
-      content = reusable
-        ? content.replace(ALARM_BRANCHES_LINE, `$1${JSON.stringify(extra.join(','))}$2`)
-        : content.replace(ALARM_DELETE_FILTER, `format(',${pushBranches.map((b) => b.replaceAll("'", "''")).join(',')},{0},'`)
-    }
-    if (name === 'security.yml') {
-      const own = typeof config.security?.onPullRequest === 'boolean' ? String(config.security.onPullRequest) : 'auto'
-      content = reusable ? content.replace(SECURITY_LINE, `$1${own}$2`) : content.replaceAll("(inputs.pull-requests || 'auto')", `(inputs.pull-requests || '${own}')`)
-    }
-    writeWorkflow(path, content)
+  if (usesHusky || hookManager) break
+  const path = `.githooks/${name}`
+  if (!kitHook(path)) {
+    skipped.push(`${path} is the repo's own, so the kit's ${name} hook is not installed: add  ${HOOK_LINES[name]}  to it`)
     continue
   }
-  // Package mode runs the scripts from node_modules instead of copies.
-  if (packaged && path.startsWith('scripts/release-kit/')) continue
-  const hook = path.startsWith('.githooks/')
-  if (hook && !kitHook(path)) {
-    skipped.push(`${path} is the repo's own, so the kit's ${path.slice(10)} hook is not installed: add  ${HOOK_LINES[path.slice(10)]}  to it`)
-    continue
-  }
-  if (packaged && hook) write(path, `#!/bin/sh\n${HOOKS[path.slice(10)]}`, 0o755)
-  // RELEASING.md names the kit's commands as package mode runs them.
-  else if (!packaged && path === 'RELEASING.md') write(path, readFileSync(source, 'utf8').replaceAll('npx release-kit protect', 'node scripts/release-kit/protect.mjs').replaceAll('npx release-kit backfill', 'node scripts/release-kit/backfill.mjs'))
-  // A copy, with the template's permissions (a hook is always executable).
-  else write(path, readFileSync(source), hook ? 0o755 : statSync(source).mode & 0o777)
+  write(path, `#!/bin/sh\n${HOOKS[name]}`, 0o755)
   done.push(path)
 }
-if (packaged) {
-  if (existsSync(join(repo, 'scripts/release-kit'))) {
-    for (const file of walk(join(repo, 'scripts/release-kit'))) remove(relative(repo, file))
-    if (!dryRun) rmSync(join(repo, 'scripts/release-kit'), { recursive: true, force: true })
-    done.push('scripts/release-kit/ removed (the kit now runs from node_modules)')
-  }
-} else {
-  write('scripts/release-kit/VERSION', `${KIT_VERSION}\n`)
-}
-if (reusable) done.push(`workflows call ${KIT_REPO}@${kitRef}`)
+if (exists('scripts/release-kit')) skipped.push("scripts/release-kit/ holds the scripts an older install mode copied; the kit runs from node_modules now, so delete the folder once nothing of the repo's own is in it")
+done.push(`workflows call ${KIT_REPO}@${kitRef}`)
 
 // The repo's own workflows that call one of the kit's (a ci.yml calling
 // changes.yml, say) move to the same version, as Dependabot's kit update would:
-// otherwise verify flags them after every update that apply or the rollout bot
-// makes. Only the version tag changes; a pin to a commit SHA stays.
-if (reusable && /^v\d+\.\d+\.\d+$/.test(kitRef) && exists('.github/workflows')) {
+// otherwise verify flags them after every update that apply makes. Only the version tag changes; a pin to a commit SHA stays.
+if (/^v\d+\.\d+\.\d+$/.test(kitRef) && exists('.github/workflows')) {
   const pin = new RegExp(`(${KIT_REPO.replace(/[.]/g, '\\.')}/\\.github/workflows/[\\w.-]+\\.ya?ml)@v\\d+\\.\\d+\\.\\d+\\b`, 'g')
   for (const name of readdirSync(join(repo, '.github/workflows')).sort()) {
     const path = `.github/workflows/${name}`
@@ -406,7 +433,7 @@ for (const problem of autoMergePolicy(config.autoMerge).problems) skipped.push(`
 
 // The workflows use npm ci and npm caching, which need npm's lock file.
 const otherLock = ['pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'bun.lock'].find(exists)
-if (!exists('package-lock.json')) {
+if (!light && !exists('package-lock.json')) {
   skipped.push(otherLock
     ? `${otherLock} but no package-lock.json: the workflows install with npm ci, so the Release workflow fails at setup in a ${otherLock.split(/[-.]/)[0]} repo`
     : 'no package-lock.json: run npm install and commit it, or the Release workflow fails at setup')
@@ -415,45 +442,37 @@ if (!exists('package-lock.json')) {
 // 2. package.json scripts.
 pkg.scripts ??= {}
 const scripts = pkg.scripts
-const RELEASE = packaged ? 'release-kit release' : 'node scripts/release-kit/release.mjs'
-const KIT_RELEASES = ['release-kit release', 'node scripts/release-kit/release.mjs']
-if (scripts.release && !KIT_RELEASES.includes(scripts.release) && !force) {
+const RELEASE = 'release-kit release'
+const KIT_RELEASES = [RELEASE, 'node scripts/release-kit/release.mjs']
+if (light) {
+  if (KIT_RELEASES.includes(scripts.release)) {
+    delete scripts.release
+    done.push('package.json scripts: release removed (the light level has no releases)')
+  }
+} else if (scripts.release && !KIT_RELEASES.includes(scripts.release) && !force) {
   skipped.push(`package.json already has a "release" script (${scripts.release}); left alone, so npm run release won't run the kit (rerun with --force to replace it)`)
 } else {
   scripts.release = RELEASE
 }
-if (!scripts['release:check']) {
+// release:check stays in a light repo that has it: CI or a person may run it.
+if (!light && !scripts['release:check']) {
   const checks = ['lint', scripts.typecheck ? 'typecheck' : 'type-check', 'test', 'build'].filter((s) => scripts[s])
   scripts['release:check'] = checks.length ? checks.map((s) => (s === 'test' ? 'npm test' : `npm run ${s}`)).join(' && ') : 'echo "release:check: define lint/test/build checks" && exit 1'
   done.push(`release:check = ${scripts['release:check']}`)
 }
-// Package mode: release:check also warns when the kit is behind its newest release.
+// release:check also warns when the kit is behind its newest release.
 const CHECK = 'release-kit check'
-if (packaged && !scripts['release:check'].includes(CHECK)) scripts['release:check'] = `${CHECK} && ${scripts['release:check']}`
-if (!packaged && scripts['release:check'].startsWith(`${CHECK} && `)) scripts['release:check'] = scripts['release:check'].slice(CHECK.length + 4)
-if (packaged) {
-  pkg.devDependencies ??= {}
-  const spec = `github:${KIT_REPO}#${kitRef}`
-  if (pkg.devDependencies['release-kit'] !== spec) {
-    pkg.devDependencies['release-kit'] = spec
-    pkg.devDependencies = Object.fromEntries(Object.entries(pkg.devDependencies).sort(([a], [b]) => a.localeCompare(b)))
-    done.push(`devDependencies: release-kit ${spec} (run npm install to update the lock)`)
-  }
-  writeDependabot(dependabotPolicy(config.dependabot))
-  writeNpmrc()
-} else if (pkg.devDependencies?.['release-kit']) {
-  delete pkg.devDependencies['release-kit']
-  done.push('devDependencies: release-kit removed (copied scripts instead)')
+if (!light && !scripts['release:check'].includes(CHECK)) scripts['release:check'] = `${CHECK} && ${scripts['release:check']}`
+pkg.devDependencies ??= {}
+const spec = `github:${KIT_REPO}#${kitRef}`
+if (pkg.devDependencies['release-kit'] !== spec) {
+  pkg.devDependencies['release-kit'] = spec
+  pkg.devDependencies = Object.fromEntries(Object.entries(pkg.devDependencies).sort(([a], [b]) => a.localeCompare(b)))
+  done.push(`devDependencies: release-kit ${spec} (run npm install to update the lock)`)
 }
-// Copied scripts need no git dependency: drop the line package mode added.
-if (!packaged && exists('.npmrc') && read('.npmrc').includes(`${NPMRC_NOTE}\nallow-git=root\n`)) {
-  const rest = read('.npmrc').replace(`${NPMRC_NOTE}\nallow-git=root\n`, '')
-  if (rest.trim()) write('.npmrc', rest)
-  else remove('.npmrc')
-  done.push('.npmrc: allow-git removed (no git dependency in this mode)')
-}
+writeDependabot(dependabotPolicy(config.dependabot))
+writeNpmrc()
 if (usesHusky) {
-  const vendoredHooks = { 'commit-msg': '# release-kit: reject commit messages that aren\'t Conventional Commits.\nnode scripts/release-kit/commit-msg.mjs "$1"\n', 'pre-push': '# release-kit: pre-push guard (scripts/release-kit/guard.mjs).\nnode scripts/release-kit/guard.mjs "$@"\n' }
   for (const name of ['commit-msg', 'pre-push']) {
     const path = `.husky/${name}`
     // commit-msg was always the kit's in a husky repo; a pre-push may be the repo's own.
@@ -461,7 +480,7 @@ if (usesHusky) {
       skipped.push(`${path} is the repo's own, so the kit's pre-push guard is not installed: add  ${HOOK_LINES[name]}  as its first line`)
       continue
     }
-    write(path, packaged ? HOOKS[name] : vendoredHooks[name], 0o755)
+    write(path, HOOKS[name], 0o755)
     done.push(`${path} (the repo uses husky)`)
   }
 } else if (hookManager) {
@@ -482,7 +501,7 @@ if (usesHusky) {
   done.push('package.json scripts: prepare (turns on .githooks)')
 }
 write('package.json', `${JSON.stringify(pkg, null, pkgIndent)}\n`)
-done.push('package.json scripts: release, release:check')
+if (!light) done.push('package.json scripts: release, release:check')
 
 /**
  * The auto-merge workflow: it calls the kit's policy on pull_request (GitHub
@@ -521,9 +540,9 @@ jobs:
   auto-merge:
     # Only update pull requests, so other pull requests cost no runner time.
     if: >-
-      (github.event_name == 'pull_request' && (github.event.pull_request.user.login == 'dependabot[bot]' || startsWith(github.head_ref, 'release-kit/')))
+      (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
       || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
-          && (github.event.workflow_run.actor.login == 'dependabot[bot]' || startsWith(github.event.workflow_run.head_branch, 'release-kit/')))
+          && github.event.workflow_run.actor.login == 'dependabot[bot]')
       || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: write # merge the pull request
@@ -531,9 +550,6 @@ jobs:
       checks: read # merge when green: read the checks on the pull request
       statuses: read
     uses: ${KIT_REPO}/.github/workflows/auto-merge.yml@${ref}
-    with:
-      # The rollout bot's release-kit/update pull requests merge like Dependabot's.
-      bots: "dependabot[bot],${ROLLOUT_BOT}"
 `
 }
 
@@ -551,7 +567,7 @@ function writeAutoMerge() {
 }
 
 /**
- * Package mode: Dependabot keeps the kit current, the dev dependency (npm) and
+ * Dependabot keeps the kit current, the dev dependency (npm) and
  * the workflow pins (github-actions), and keeps every other dependency current
  * too, with security updates. A repo with its own dependabot.yml keeps it; it
  * needs both ecosystems listed, nothing ignoring release-kit, and no allow
@@ -693,7 +709,7 @@ function allowList(text) {
 }
 
 /**
- * Package mode: npm 12 refuses git dependencies unless .npmrc allows them
+ * npm 12 refuses git dependencies unless .npmrc allows them
  * (EALLOWGIT), and the kit is one. "root" is the narrowest setting that works:
  * git dependencies listed in this package.json, and none pulled in by others.
  * Older npm versions accept the setting too.
@@ -755,7 +771,7 @@ function otherHooks() {
 }
 
 // 3. Agent instructions.
-const snippet = readFileSync(join(TEMPLATE, 'AGENTS.release.md'), 'utf8')
+const snippet = readFileSync(join(TEMPLATE, light ? 'AGENTS.light.md' : 'AGENTS.release.md'), 'utf8')
 const agentFiles = ['AGENTS.md', 'CLAUDE.md'].filter(exists)
 for (const p of agentFiles.length ? agentFiles : ['AGENTS.md']) {
   const current = exists(p) ? read(p) : '# Agent instructions\n'
@@ -767,14 +783,14 @@ for (const p of agentFiles.length ? agentFiles : ['AGENTS.md']) {
   // formatter, and check would report drift after every commit.
   const lines = (text) => text.replace(/\r\n?/g, '\n').split('\n').map((line) => line.trimEnd()).filter(Boolean).join('\n')
   if (start !== -1 && end !== -1 && lines(current.slice(start, end + close.length)) === lines(snippet)) {
-    done.push(`${p}: commit and release rules`)
+    done.push(`${p}: ${light ? 'commit rules' : 'commit and release rules'}`)
     continue
   }
   const next = start !== -1 && end !== -1
     ? `${current.slice(0, start)}${snippet.trim()}${current.slice(end + close.length)}`
     : `${current.trimEnd()}\n${snippet}`
   write(p, next)
-  done.push(`${p}: commit and release rules`)
+  done.push(`${p}: ${light ? 'commit rules' : 'commit and release rules'}`)
 }
 
 /**
@@ -799,7 +815,7 @@ function fileChanges() {
 if (has('json') || dryRun) {
   const files = fileChanges()
   const differs = Object.values(files).some((paths) => paths.length)
-  if (has('json')) console.log(JSON.stringify({ version: KIT_VERSION, kitRef, repo, repository: config.repository ?? null, mode: config.workflows, train: train?.schedule ?? null, check: dryRun, files, done, notes: skipped }, null, 2))
+  if (has('json')) console.log(JSON.stringify({ version: KIT_VERSION, kitRef, repo, repository: config.repository ?? null, level: config.level, check: dryRun, files, done, notes: skipped }, null, 2))
   else if (!differs) console.log(`release-kit v${KIT_VERSION}: ${repo} has every file apply writes, up to date`)
   else {
     const count = files.added.length + files.changed.length + files.removed.length
@@ -808,15 +824,17 @@ if (has('json') || dryRun) {
   }
   process.exit(dryRun && differs ? 1 : 0)
 }
-console.log(`release-kit ${KIT_VERSION} applied to ${repo} (${config.workflows} mode${train ? `, release train "${train.schedule}"` : ''})\n`)
+console.log(`release-kit ${KIT_VERSION} applied to ${repo} (${config.level} level)\n`)
 for (const line of done) console.log(`  + ${line}`)
 for (const line of skipped) console.log(`  ! ${line}`)
-console.log(`
-Next:
-  1. ${packaged ? `npm install (in ${repo}), then review` : 'Review'} the diff (git -C ${repo} diff) and commit it: chore: adopt release-kit ${KIT_VERSION}
-  2. Preview the first release: npm run release -- --dry-run
-  3. Cut it: npm run release -- --push (it shows the release and asks before it writes)
-  4. A squash merge commits the pull request title, which the Commit messages check now checks too.
+const steps = [
+  `npm install (in ${repo}), then review the diff (git -C ${repo} diff) and commit it: chore: adopt release-kit ${KIT_VERSION}`,
+  ...(light ? [] : [
+    'Preview the first release: npm run release -- --dry-run',
+    'Cut it: npm run release -- --push (it shows the release and asks before it writes, and GitHub checks the release commit before it is tagged)',
+  ]),
+  `A squash merge commits the pull request title, which the Commit messages check now checks too.
      Make the title (and the description, where Release-note: and BREAKING CHANGE: lines go) the squash default, in ${repo}:
-     gh api -X PATCH repos/{owner}/{repo} -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=PR_BODY${train ? `\n  The release train needs a release tag to start from (npm run release -- --baseline on a new repo).\n  If main is protected by required checks, list the workflows that produce them: --train-checks ci.yml,commits.yml${train.checks.length ? ` (now: ${train.checks.join(', ')})` : ''}
-  and give the train a deploy key that protection lets through: ${packaged ? 'npx release-kit protect' : 'node scripts/release-kit/protect.mjs'}` : ''}`)
+     gh api -X PATCH repos/{owner}/{repo} -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=PR_BODY`,
+]
+console.log(`\nNext:\n${steps.map((step, i) => `  ${i + 1}. ${step}`).join('\n')}`)

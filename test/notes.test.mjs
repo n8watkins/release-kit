@@ -5,11 +5,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { parse, userFacing } from '../template/scripts/release-kit/conventional.mjs'
+import { isBot, parse, sectionFor } from '../template/scripts/release-kit/conventional.mjs'
 import { noteStyle, renderNotes } from '../template/scripts/release-kit/notes.mjs'
-import { KIT, commit, makeRepo, run, tmp } from './helpers.mjs'
+import { SCRIPTS, adopt, commit, makeRepo, run, tmp } from './helpers.mjs'
 
 const c = (message, author = 'Nathan') => ({ hash: 'a'.repeat(40), author, message })
+// The commits that reach the notes.
+const userFacing = (commits) => commits.filter((commit) => !isBot(commit.author) && sectionFor(parse(commit.message)))
 
 test('a Release-note trailer rewords a change, and "skip" keeps it out', () => {
   const reworded = parse('fix(ui): debounce resize observer in marquee\n\nRelease-note: The logo strip no longer stutters when you resize the window')
@@ -55,30 +57,30 @@ test('a summary leads the notes, and pull request numbers link to their PRs', ()
 
 test('release --summary and .release.json notes reach the changelog, the tag and the GitHub Release notes', () => {
   const repo = makeRepo(tmp('notes'), { version: '1.0.0' })
-  run(KIT, 'node', ['apply.mjs', repo, '--vendored', '--vendored'])
+  adopt(repo)
   const config = JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8'))
   writeFileSync(join(repo, '.release.json'), JSON.stringify({ ...config, notes: { style: 'plain' } }, null, 2))
   run(repo, 'git', ['remote', 'add', 'origin', 'https://github.com/o/r.git'])
   run(repo, 'git', ['add', '-A'])
   run(repo, 'git', ['commit', '-q', '-m', 'chore: adopt release-kit'])
-  run(repo, 'node', ['scripts/release-kit/release.mjs', '--baseline', '--yes'])
+  run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--baseline', '--yes'])
   commit(repo, 'feat(popup): add dark mode (#7)')
   commit(repo, 'fix: flaky test\n\nRelease-note: skip')
 
   // The summary's text is never taken for the bump.
-  run(repo, 'node', ['scripts/release-kit/release.mjs', '--summary', 'Dark mode is here.', '--yes'])
+  run(repo, 'node', [`${SCRIPTS}/release.mjs`, '--summary', 'Dark mode is here.', '--yes'])
   const changelog = readFileSync(join(repo, 'CHANGELOG.md'), 'utf8')
   assert.match(changelog, /## 1\.1\.0 - \d{4}-\d{2}-\d{2}\n\nDark mode is here\.\n\n### New\n\n- Add dark mode \(\[#7\]\(https:\/\/github\.com\/o\/r\/pull\/7\)\)\n/)
   assert.doesNotMatch(changelog, /flaky/)
 
   // The Release workflow's notes are the tag's, so they match the changelog exactly.
-  const published = run(repo, 'node', ['scripts/release-kit/notes.mjs', '--to', 'v1.1.0'])
+  const published = run(repo, 'node', [`${SCRIPTS}/notes.mjs`, '--to', 'v1.1.0'])
   assert.equal(published, 'Dark mode is here.\n\n### New\n\n- Add dark mode ([#7](https://github.com/o/r/pull/7))\n')
 
   // A tag the kit didn't write is rendered from the commits, as before.
   commit(repo, 'fix: later')
   run(repo, 'git', ['tag', 'v1.1.1'])
-  assert.equal(run(repo, 'node', ['scripts/release-kit/notes.mjs', '--to', 'v1.1.1']), '### Fixed\n\n- Later\n')
+  assert.equal(run(repo, 'node', [`${SCRIPTS}/notes.mjs`, '--to', 'v1.1.1']), '### Fixed\n\n- Later\n')
 })
 
 test('apply finds an extension manifest in extension/, skips a web-app manifest, and flags a mismatch', () => {
@@ -87,7 +89,7 @@ test('apply finds an extension manifest in extension/, skips a web-app manifest,
   writeFileSync(join(repo, 'extension/manifest.json'), JSON.stringify({ manifest_version: 3, name: 'x', version: '0.9.0' }, null, 2))
   mkdirSync(join(repo, 'public'))
   writeFileSync(join(repo, 'public/manifest.json'), JSON.stringify({ name: 'site', version: '1.0.0', display: 'standalone' }, null, 2))
-  const out = run(KIT, 'node', ['apply.mjs', repo, '--vendored', '--vendored'])
+  const out = adopt(repo)
   assert.deepEqual(JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8')).versionFiles, ['extension/manifest.json'])
   assert.match(out, /extension\/manifest\.json has version 0\.9\.0 but package\.json has 1\.0\.0/)
 })

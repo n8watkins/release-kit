@@ -152,7 +152,8 @@ export function heldBy({ pr, update, policy, actionRefs = null }) {
  * { days, until } (until: the time it may merge, ms), or null with no wait.
  * A minor update waits minorWaitDays, a patch patchWaitDays, counted from when
  * the pull request was opened; a Dependabot update of release-kit waits the
- * minor wait either way, so it can't outrun the kit's own rollout soak.
+ * minor wait either way, so a bad kit release can be pulled before it lands
+ * everywhere.
  */
 export function waitFor({ pr, update, policy, now = Date.now() }) {
   if (pr.author !== 'dependabot[bot]') return null
@@ -581,7 +582,7 @@ function main() {
         notice(`auto-merge on for #${number}: ${decision.reason}`, update.parts)
       } catch (error) {
         if (!alreadyMergeable(error)) throw error
-        // voicedock, v2.7.0 rollout: the required checks had already passed.
+        // voicedock, v2.7.0: the required checks had already passed.
         gh('pr', 'merge', String(number), '--repo', repoName, `--${method}`, '--match-head-commit', raw.head.sha)
         notice(`merged #${number}: its required checks had already passed, so GitHub would not turn on auto-merge; ${decision.reason}`, update.parts)
       }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The kit's one command, for a repo that installs release-kit as a dev
-// dependency (apply.mjs's default "package" mode):
+// dependency:
 //
 //   release-kit release [...]     cut a release (npm run release)
 //   release-kit commit-msg <file> check a commit message (the commit-msg hook)
@@ -8,9 +8,8 @@
 //   release-kit releases --check  check releases.json against its schema
 //   release-kit backfill [...]    releases.json entries (and missing GitHub Release
 //                                 notes) for older tags; a dry run unless --write
-//   release-kit train [...]       the release train's last step (CI)
-//   release-kit protect [...]     branch and tag rulesets for the release flow
-//                                 (and the train's deploy key); in a private repo
+//   release-kit protect [...]     branch and tag rulesets for the release flow;
+//                                 in a private repo
 //                                 on GitHub Free, the free safeguards instead
 //   release-kit pre-push          the pre-push guard (the pre-push hook)
 //   release-kit install-guard [<repo>]
@@ -43,7 +42,7 @@ const KIT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPTS = join(KIT, 'template', 'scripts', 'release-kit')
 const kitPackage = JSON.parse(readFileSync(join(KIT, 'package.json'), 'utf8'))
 const KIT_REPO = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(kitPackage.repository?.url ?? '')?.[1] ?? 'n8watkins/release-kit'
-const SCRIPT_COMMANDS = new Set(['release', 'commit-msg', 'notes', 'releases', 'backfill', 'train', 'protect', 'lanes', 'alarm'])
+const SCRIPT_COMMANDS = new Set(['release', 'commit-msg', 'notes', 'releases', 'backfill', 'protect', 'lanes', 'alarm'])
 
 const [command, ...rest] = process.argv.slice(2)
 
@@ -124,9 +123,8 @@ function pinMismatches(installed) {
  */
 function staleFiles() {
   const out = []
-  for (const name of ['release.yml', 'release-train.yml']) {
-    const path = `.github/workflows/${name}`
-    if (!existsSync(path)) continue
+  const path = '.github/workflows/release.yml'
+  if (existsSync(path)) {
     const text = readFileSync(path, 'utf8')
     if (text.startsWith('# release-kit') && !text.includes('# release-kit: fork guard')) out.push(`${path} has no fork guard, so a fork that pushes a tag publishes a release: rerun npx release-kit apply .`)
   }
@@ -194,7 +192,7 @@ function verify() {
   const install = []
   const spec = readJson('package.json')?.devDependencies?.['release-kit']
   const ref = /#(.+)$/.exec(spec ?? '')?.[1]
-  if (!spec) install.push('package.json has no release-kit dev dependency (package mode)')
+  if (!spec) install.push('package.json has no release-kit dev dependency')
   else if (/^v\d+\.\d+\.\d+$/.test(ref ?? '') && ref !== `v${installed}`) install.push(`package.json pins release-kit ${ref}, but ${installed} is installed: run npm install`)
   const locked = readJson('package-lock.json')?.packages?.['node_modules/release-kit']
   if (spec && !locked) install.push('package-lock.json has no release-kit entry: run npm install and commit the lock')
@@ -227,14 +225,14 @@ function verify() {
 
   // 5. The files match what apply writes at this version. A warning, never a
   // failure: a Dependabot kit update moves only the version, and must still
-  // merge (the merge-when-green fallback waits for every check to pass). The
-  // rollout bot's pull request, or a rerun of apply, brings the files.
+  // merge (the merge-when-green fallback waits for every check to pass). A
+  // rerun of apply brings the files.
   const drift = applyDrift()
   if (!drift.length) console.log('release-kit verify: files ok (every file apply writes is up to date)')
   for (const warning of drift) {
     console.warn(`release-kit verify: files: warning: ${warning}`)
     if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=release-kit files are behind::${warning.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`)
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### release-kit files are behind\n\n${warning}\n\nThis check passes anyway; the rollout bot's pull request, or running \`npx release-kit apply .\` and committing the result, clears it.\n`)
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### release-kit files are behind\n\n${warning}\n\nThis check passes anyway; running \`npx release-kit apply .\` and committing the result clears it.\n`)
   }
   process.exit(failed ? 1 : 0)
 }
@@ -252,6 +250,6 @@ else if (command === 'apply') run(join(KIT, 'apply.mjs'), rest)
 else if (command && !command.startsWith('-')) run(join(KIT, 'apply.mjs'), [command, ...rest])
 else if (command === '--help' || command === '-h') process.stdout.write(usageOf(import.meta.url))
 else {
-  console.error(`release-kit ${kitPackage.version}: release | commit-msg | notes | releases | backfill | train | protect | check | verify | lanes | pre-push | install-guard | alarm | apply <repo> (release-kit <command> --help for one)`)
+  console.error(`release-kit ${kitPackage.version}: release | commit-msg | notes | releases | backfill | protect | check | verify | lanes | pre-push | install-guard | alarm | apply <repo> (release-kit <command> --help for one)`)
   process.exit(command ? 1 : 0)
 }

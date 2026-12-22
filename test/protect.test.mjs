@@ -1,6 +1,6 @@
 // protect.mjs against a fake gh: what it asks GitHub to do, in what order,
-// that it reads the required checks from recent pull requests, and that the
-// train's private key ends up only in the secret.
+// that it reads the required checks from recent pull requests, and that
+// it names what is left of the retired release train without touching it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -53,8 +53,6 @@ else if (args[0] === 'api') {
   else if (path === 'repos/o/r/keys') say(state.keys ?? [])
   else if (path === 'repos/o/r/actions/secrets/RELEASE_TRAIN_KEY') state.secret ? say({ name: 'RELEASE_TRAIN_KEY' }) : missing()
   else if (path === 'repos/o/r/environments/release-train') state.env ? say(state.env) : missing()
-  else if (path.startsWith('repos/o/r/environments/release-train/deployment-branch-policies')) say({ total_count: (state.envPolicies ?? []).length, branch_policies: state.envPolicies ?? [] })
-  else if (path === 'repos/o/r/environments/release-train/secrets/RELEASE_TRAIN_KEY') state.envSecret ? say({ name: 'RELEASE_TRAIN_KEY' }) : missing()
   else missing()
 }
 `
@@ -82,8 +80,6 @@ function protect(args = [], state = {}, config = {}) {
 
 const writes = (calls) => calls.filter(({ args }) => args[0] === 'secret' || (args[0] === 'api' && args[args.indexOf('-X') + 1] !== 'GET'))
 const describe = ({ args }) => (args[0] === 'secret' ? `secret ${args[1]} ${args[2]}${args.includes('--env') ? ` --env ${args[args.indexOf('--env') + 1]}` : ''}` : `${args[args.indexOf('-X') + 1]} ${args.find((a) => a.startsWith('repos/'))}`)
-// The release-train environment as protect leaves it: only main may use it.
-const TRAIN_ENV = { env: { name: 'release-train', deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } }, envPolicies: [{ id: 3, name: 'main', type: 'branch' }] }
 const CHECKS = [{ context: 'CI result', integration_id: 15368 }, { context: 'check / check', integration_id: 15368 }]
 
 test('the required checks are the GitHub Actions checks that passed on the latest merged pull request', () => {
@@ -104,10 +100,9 @@ test('the rulesets: the default and release branches take pull requests only, re
   assert.deepEqual(set.rules.map((rule) => rule.type), ['deletion', 'non_fast_forward', 'pull_request', 'required_status_checks'])
   assert.equal(set.rules[2].parameters.required_approving_review_count, 0)
   assert.deepEqual(set.rules[2].parameters.allowed_merge_methods, ['squash'])
-  // Nobody bypasses it unless asked: not admins, and the deploy key only with a train.
+  // Nobody bypasses it unless asked: not admins, and no deploy key.
   assert.deepEqual(set.bypass_actors, [])
-  assert.deepEqual(branchRuleset({ deployKey: true, adminBypass: true }).bypass_actors, [
-    { actor_type: 'DeployKey', bypass_mode: 'always' },
+  assert.deepEqual(branchRuleset({ adminBypass: true }).bypass_actors, [
     { actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'always' },
   ])
   assert.deepEqual(branchRuleset().rules.map((rule) => rule.type), ['deletion', 'non_fast_forward', 'pull_request'])
@@ -147,7 +142,7 @@ test('--dry-run reads the plan, checks and all, and changes nothing', () => {
   assert.match(result.stdout, /npm run release -- --push opens a release pull request/)
 })
 
-test('a repo without a train gets both rulesets, and auto-merge once checks are required', () => {
+test('a repo gets both rulesets, and auto-merge once checks are required', () => {
   const done = protect([], { branches: ['review/v1'] }, { branches: ['review/v1'] })
   assert.equal(done.status, 0, done.stderr)
   const w = writes(done.calls)
@@ -159,48 +154,18 @@ test('a repo without a train gets both rulesets, and auto-merge once checks are 
   assert.match(done.stdout, /protect: done/)
 })
 
-test('with a train it adds the deploy key and its bypass, then moves off classic protection, never leaving main unprotected', () => {
-  const classic = { required_status_checks: { checks: [{ context: 'old', app_id: null }] } }
-  const result = protect([], { classic, keys: [{ id: 7, title: 'release-kit train', read_only: false }, { id: 8, title: 'someone else' }] }, { train: { schedule: '0 16 * * 1' } })
-  assert.equal(result.status, 0, result.stderr)
-  const done = writes(result.calls)
-  assert.deepEqual(done.map(describe), [
-    'POST repos/o/r/rulesets',
-    'POST repos/o/r/rulesets',
-    'PUT repos/o/r/environments/release-train',
-    'POST repos/o/r/environments/release-train/deployment-branch-policies',
-    'DELETE repos/o/r/keys/7',
-    'POST repos/o/r/keys',
-    'secret set RELEASE_TRAIN_KEY --env release-train',
-    'DELETE repos/o/r/branches/main/protection',
-    'PATCH repos/o/r',
-  ])
-  // The environment: only main may use its secret.
-  assert.deepEqual(JSON.parse(done[2].input), { deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } })
-  assert.deepEqual(JSON.parse(done[3].input), { name: 'main', type: 'branch' })
-  assert.deepEqual(JSON.parse(done[0].input).bypass_actors, [{ actor_type: 'DeployKey', bypass_mode: 'always' }])
-  // A write key whose private half went only to the secret, and nothing left on disk.
-  const key = JSON.parse(done[5].input)
-  assert.equal(key.title, 'release-kit train')
-  assert.equal(key.read_only, false)
-  assert.match(key.key, /^ssh-ed25519 \S+ release-kit train$/)
-  assert.match(done[6].input, /^-----BEGIN OPENSSH PRIVATE KEY-----\n/)
-  assert.ok(!result.calls.some(({ input }) => input.includes('PRIVATE KEY') && input !== done[6].input))
-  assert.deepEqual(result.leftovers, [])
-})
-
-test('a rerun changes only what drifted: the legacy ruleset is renamed in place, a working key is kept', () => {
-  const legacy = { ...branchRuleset({ checks: CHECKS, mergeMethods: ['squash'], deployKey: true, adminBypass: true }), id: 42, name: 'release-kit: protect main' }
+test('a rerun changes only what drifted: the legacy ruleset is renamed in place, the train\'s bypass goes', () => {
+  const legacy = { ...branchRuleset({ checks: CHECKS, mergeMethods: ['squash'], adminBypass: true }), id: 42, name: 'release-kit: protect main' }
+  legacy.bypass_actors.unshift({ actor_type: 'DeployKey', bypass_mode: 'always' })
   const tags = { id: 43, ...tagRuleset() }
-  const state = { rulesets: [legacy, tags, { id: 50, name: 'Mine', target: 'branch', enforcement: 'active' }], keys: [{ id: 7, title: 'release-kit train', read_only: false }], envSecret: true, ...TRAIN_ENV, allowAutoMerge: true }
+  const state = { rulesets: [legacy, tags, { id: 50, name: 'Mine', target: 'branch', enforcement: 'active' }], allowAutoMerge: true }
   const result = protect([], state, { train: {} })
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(writes(result.calls).map(describe), ['PUT repos/o/r/rulesets/42'])
-  assert.deepEqual(JSON.parse(writes(result.calls)[0].input), branchRuleset({ checks: CHECKS, mergeMethods: ['squash'], deployKey: true }))
+  assert.deepEqual(JSON.parse(writes(result.calls)[0].input), branchRuleset({ checks: CHECKS, mergeMethods: ['squash'] }))
   assert.match(result.stdout, /"release-kit: branches": update \(now "release-kit: protect main"\)/)
-  assert.match(result.stdout, /was: bypass is DeployKey:always, RepositoryRole:5:always, not DeployKey:always/)
+  assert.match(result.stdout, /was: bypass is DeployKey:always, RepositoryRole:5:always, not nobody/)
   assert.match(result.stdout, /"release-kit: release tags": unchanged/)
-  assert.match(result.stdout, /kept \(--rotate-key replaces them\)/)
   assert.match(result.stdout, /another ruleset, left alone: "Mine"/)
   assert.doesNotMatch(result.stdout, /allow auto-merge/)
 })
@@ -341,89 +306,17 @@ test('an unknown option, a typo of --dry-run included, stops protect before it a
   assert.deepEqual(help.calls, [])
 })
 
-// The train key (F7): its secret lives in the release-train environment, which
-// only main may use, not in the repository, where a workflow on any branch can
-// read it; and every other write deploy key is named, since the ruleset's
-// deploy-key bypass covers them all.
-const TRAINED = { rulesets: [{ id: 42, ...branchRuleset({ checks: CHECKS, mergeMethods: ['squash'], deployKey: true }) }, { id: 43, ...tagRuleset() }], keys: [{ id: 7, title: 'release-kit train', read_only: false }], allowAutoMerge: true }
-
-test('a train key kept as a repository secret moves into the release-train environment: a new key, then the old secret goes', () => {
-  // net_trailers today: the key and its repository secret, no environment.
-  const state = { ...TRAINED, secret: true }
-  const dry = protect(['--dry-run'], state, { train: {} })
-  assert.equal(dry.status, 0, dry.stderr)
-  assert.deepEqual(writes(dry.calls), [])
-  assert.match(dry.stdout, /release train: environment "release-train", which only runs on main may use: create\n/)
-  assert.match(dry.stdout, /deploy key "release-kit train" and the environment's secret RELEASE_TRAIN_KEY: new\n/)
-  assert.match(dry.stdout, /the repository secret RELEASE_TRAIN_KEY, which a workflow on any branch can read, moves into the environment \(a secret can't be read back, so the key is new\): deleted once the environment has the key/)
-
-  const result = protect([], state, { train: {} })
-  assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(writes(result.calls).map(describe), [
-    'PUT repos/o/r/environments/release-train',
-    'POST repos/o/r/environments/release-train/deployment-branch-policies',
-    'DELETE repos/o/r/keys/7',
-    'POST repos/o/r/keys',
-    'secret set RELEASE_TRAIN_KEY --env release-train',
-    'secret delete RELEASE_TRAIN_KEY',
-  ])
-  assert.match(result.stdout, /moved RELEASE_TRAIN_KEY from the repository's secrets into the "release-train" environment/)
-  // The private key went to the environment only.
-  const secrets = result.calls.filter(({ input }) => input.includes('PRIVATE KEY'))
-  assert.equal(secrets.length, 1)
-  assert.deepEqual(secrets[0].args.slice(0, 5), ['secret', 'set', 'RELEASE_TRAIN_KEY', '--env', 'release-train'])
-  assert.deepEqual(result.leftovers, [])
-
-  // Half done before (both secrets there): the key is kept, and only the repository secret goes.
-  const half = protect([], { ...state, envSecret: true, ...TRAIN_ENV }, { train: {} })
-  assert.deepEqual(writes(half.calls).map(describe), ['secret delete RELEASE_TRAIN_KEY'])
-  // Done: a rerun changes nothing.
-  const done = protect([], { ...TRAINED, envSecret: true, ...TRAIN_ENV }, { train: {} })
-  assert.deepEqual(writes(done.calls).map(describe), [])
-  assert.match(done.stdout, /environment "release-train", which only runs on main may use: unchanged/)
-})
-
-test('an environment that lets other branches use the key is limited to the default branch', () => {
-  const loose = { env: { name: 'release-train', deployment_branch_policy: null }, envPolicies: [] }
-  const any = protect([], { ...TRAINED, envSecret: true, ...loose }, { train: {} })
-  assert.equal(any.status, 0, any.stderr)
-  assert.match(any.stdout, /environment "release-train", which only runs on main may use: update \(it lets more than main use it now\)/)
-  assert.deepEqual(writes(any.calls).map(describe), ['PUT repos/o/r/environments/release-train', 'POST repos/o/r/environments/release-train/deployment-branch-policies'])
-  // A policy for another branch, or a tag, goes; main's is kept.
-  const extra = { env: TRAIN_ENV.env, envPolicies: [{ id: 3, name: 'main', type: 'branch' }, { id: 4, name: 'feature/*', type: 'branch' }, { id: 5, name: 'v*', type: 'tag' }] }
-  const trimmed = protect([], { ...TRAINED, envSecret: true, ...extra }, { train: {} })
-  assert.deepEqual(writes(trimmed.calls).map(describe), ['PUT repos/o/r/environments/release-train', 'DELETE repos/o/r/environments/release-train/deployment-branch-policies/4', 'DELETE repos/o/r/environments/release-train/deployment-branch-policies/5'])
-  // Without a train there is no key, so no environment either.
-  const none = protect(['--dry-run'], { ...TRAINED, rulesets: [] })
-  assert.doesNotMatch(none.stdout, /release-train/)
-})
-
-test('protect and check name every other deploy key that can write, since the bypass lets each of them past the rules', () => {
-  const keys = [{ id: 7, title: 'release-kit train', read_only: false }, { id: 8, title: 'deploy bot', read_only: false }, { id: 9, title: 'mirror', read_only: true }]
-  const state = { ...TRAINED, keys, envSecret: true, ...TRAIN_ENV }
-  const result = protect(['--dry-run'], state, { train: {} })
-  assert.match(result.stdout, /warning: deploy key "deploy bot" \(id 8\) can write, and the ruleset lets every write deploy key bypass it, not only the train's: make it read-only or delete it unless it must push to main/)
-  assert.doesNotMatch(result.stdout, /"mirror"/)
-
-  const dir = tmp('protect-check-keys')
-  writeFileSync(join(dir, '.release.json'), JSON.stringify({ train: {} }))
-  const warn = (s) => {
-    const gh = fakeGh({ pulls: PULLS, runs: RUNS, ...s })
-    const saved = { cwd: process.cwd(), env: { ...process.env } }
-    try {
-      process.chdir(dir)
-      Object.assign(process.env, gh.env)
-      return protectionWarnings({ repo: 'o/r' })
-    } finally {
-      process.chdir(saved.cwd)
-      process.env = saved.env
-    }
+test('what is left of the retired release train is named with the command that removes it, and never touched', () => {
+  const state = { keys: [{ id: 7, title: 'release-kit train', read_only: false }, { id: 8, title: 'deploy bot', read_only: false }], env: { name: 'release-train' }, secret: true }
+  for (const args of [['--dry-run'], []]) {
+    // An old config still names the train; it changes nothing.
+    const result = protect(args, state, { train: { schedule: '0 16 * * 1' } })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /left over from the retired release train: deploy key "release-kit train" \(id 7\); delete it yourself: gh api -X DELETE repos\/o\/r\/keys\/7\n/)
+    assert.match(result.stdout, /environment "release-train" with its secret RELEASE_TRAIN_KEY; delete it yourself: gh api -X DELETE repos\/o\/r\/environments\/release-train\n/)
+    assert.match(result.stdout, /repository secret RELEASE_TRAIN_KEY; delete it yourself: gh secret delete RELEASE_TRAIN_KEY --repo o\/r\n/)
+    assert.doesNotMatch(result.stdout, /deploy bot/)
+    assert.ok(!writes(result.calls).some((call) => /keys|environments|secret/.test(describe(call))))
   }
-  assert.deepEqual(warn(state), [
-    'o/r: deploy key "deploy bot" (id 8) can write, and the ruleset lets every write deploy key bypass it, not only the train\'s: make it read-only or delete it unless it must push to main',
-    'npx release-kit protect --dry-run shows the fix, and npx release-kit protect applies it',
-  ])
-  // check says when the key is still a repository secret, and when nothing needs doing.
-  assert.match(warn({ ...TRAINED, secret: true }).join('\n'), /^o\/r: the release train's key is the repository secret RELEASE_TRAIN_KEY, which any workflow run on any branch can read \(a pushed branch can add one\): npx release-kit protect moves it into the "release-train" environment, which only main may use$/m)
-  assert.deepEqual(warn({ ...TRAINED, envSecret: true, ...TRAIN_ENV }), [])
+  assert.doesNotMatch(protect(['--dry-run']).stdout, /left over/)
 })

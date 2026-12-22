@@ -8,7 +8,7 @@ on:
     branches: [main]
   pull_request:
   merge_group:
-  workflow_dispatch: # the release train runs it on its release commit
+  workflow_dispatch:
 
 permissions:
   contents: read

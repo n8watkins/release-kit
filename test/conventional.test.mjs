@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { RELEASE_TAG, compareVersions, lint, nextVersion, parse, planRelease, suggestedBump, userFacing } from '../template/scripts/release-kit/conventional.mjs'
+import { RELEASE_TAG, compareVersions, lengthWarning, lint, nextVersion, parse, suggestedBump } from '../template/scripts/release-kit/conventional.mjs'
 import { messageFromFile } from '../template/scripts/release-kit/commit-msg.mjs'
 import { renderNotes } from '../template/scripts/release-kit/notes.mjs'
 
@@ -25,8 +25,19 @@ test('rejects plain-sentence and malformed messages with a reason', () => {
   assert.match(lint('Drop Google auth - GitHub-only'), /expected "type\(scope\): subject"/)
   assert.match(lint('feature: add thing'), /unknown type "feature"/)
   assert.match(lint('feat:no space'), /expected/)
-  assert.match(lint(`feat: ${'x'.repeat(120)}`), /keep it to 100/)
   assert.match(lint(''), /empty/)
+})
+
+test('a long header is a warning, never a failure', () => {
+  const long = `feat: ${'x'.repeat(120)}`
+  assert.equal(lint(long), null)
+  assert.match(lengthWarning(long), /header is 126 characters; 100 or fewer/)
+  assert.equal(lengthWarning(`feat: ${'x'.repeat(94)}`), null, 'exactly 100')
+  assert.equal(lengthWarning(`feat: short\n\n${'x'.repeat(300)}`), null, 'the body has no limit')
+  assert.equal(lengthWarning(`Merge ${'x'.repeat(200)}`), null, 'git wrote it')
+  // Long and wrong still fails, for what is wrong with it.
+  assert.match(lint(`Relink ${'x'.repeat(120)}`), /expected "type\(scope\): subject"/)
+  assert.match(lint(`feature: ${'x'.repeat(120)}`), /unknown type "feature"/)
 })
 
 test('detects breaking changes from ! or the footer', () => {
@@ -54,7 +65,6 @@ test('versions compare numerically, bump forward only, and the bump comes from t
   // Bot commits neither bump the version nor count as user-facing.
   const botFeat = { author: 'github-actions[bot]', message: 'feat: sync portfolios' }
   assert.equal(suggestedBump([botFeat, { author: 'N', message: 'fix: a' }]), 'patch')
-  assert.deepEqual(userFacing([botFeat, { author: 'dependabot[bot]', message: 'fix(deps): bump x' }]), [])
 })
 
 test('below 1.0.0 a breaking change bumps minor, and only --stable or "stable" reaches 1.0.0', () => {
@@ -67,19 +77,17 @@ test('below 1.0.0 a breaking change bumps minor, and only --stable or "stable" r
   assert.equal(suggestedBump([c('feat!: a')], { current: '1.4.0' }), 'major')
   assert.equal(suggestedBump([c('feat!: a')], { current: '0.13.0', stable: true }), 'major')
   // The plan, as the train and npm run release see it.
-  assert.equal(planRelease({ current: '0.13.0', commits: [c('feat!: drop the old API')] }).version, '0.14.0')
-  assert.equal(planRelease({ current: '0.13.2', commits: [c('feat: a')] }).version, '0.14.0')
-  assert.equal(planRelease({ current: '0.13.2', commits: [c('fix: a')] }).version, '0.13.3')
-  assert.equal(planRelease({ current: '0.0.3', commits: [c('feat!: a')] }).version, '0.1.0')
+  assert.equal(nextVersion('0.13.0', suggestedBump([c('feat!: drop the old API')], { current: '0.13.0' })), '0.14.0')
+  assert.equal(nextVersion('0.13.2', suggestedBump([c('feat: a')], { current: '0.13.2' })), '0.14.0')
+  assert.equal(nextVersion('0.13.2', suggestedBump([c('fix: a')], { current: '0.13.2' })), '0.13.3')
+  assert.equal(nextVersion('0.0.3', suggestedBump([c('feat!: a')], { current: '0.0.3' })), '0.1.0')
   // Going to 1.0 is never a side effect: an explicit major or 1.x version needs stable.
   for (const kind of ['major', '1.0.0', '2.0.0']) {
     assert.throws(() => nextVersion('0.13.0', kind), /below 1\.0\.0.*--stable/, kind)
-    assert.throws(() => planRelease({ current: '0.13.0', commits: [c('fix: a')], bump: kind }), /--stable/, kind)
   }
   assert.equal(nextVersion('0.13.0', 'major', { stable: true }), '1.0.0')
   assert.equal(nextVersion('0.13.0', '1.0.0', { stable: true }), '1.0.0')
-  assert.equal(planRelease({ current: '0.13.0', commits: [c('feat!: a')], stable: true }).version, '1.0.0')
-  assert.equal(planRelease({ current: '0.13.0', commits: [c('fix: a')], bump: 'major', stable: true }).version, '1.0.0')
+  assert.equal(nextVersion('0.13.0', suggestedBump([c('feat!: a')], { current: '0.13.0', stable: true }), { stable: true }), '1.0.0')
   // Within 0.y.z an explicit version is still fine.
   assert.equal(nextVersion('0.13.0', '0.20.0'), '0.20.0')
 })
@@ -132,23 +140,14 @@ test('release tags are exactly vX.Y.Z', () => {
   }
 })
 
-test('the release train plans a release only for user-facing work', () => {
-  const c = (message, author = 'N') => ({ author, message })
-  assert.deepEqual(planRelease({ current: '1.1.0', commits: [] }), { release: false, reason: 'no commits' })
-  const chores = planRelease({ current: '1.1.0', commits: [c('docs: a'), c('chore: b'), c('test: c'), c('chore(release): v1.1.0', 'github-actions[bot]')] })
-  assert.equal(chores.release, false)
-  assert.match(chores.reason, /4 commits, none user-facing/)
-  assert.deepEqual(planRelease({ current: '1.1.0', commits: [c('docs: a'), c('fix: b')] }), { release: true, reason: '1 user-facing of 2 commits', bump: 'patch', version: '1.1.1' })
-  assert.equal(planRelease({ current: '1.1.0', commits: [c('perf: a')] }).version, '1.1.1')
-  assert.equal(planRelease({ current: '1.1.0', commits: [c('security: a')] }).version, '1.1.1')
-  assert.equal(planRelease({ current: '1.1.0', commits: [c('fix: a'), c('feat(ui): b')] }).version, '1.2.0')
-  assert.equal(planRelease({ current: '1.1.0', commits: [c('refactor!: drop the old API')] }).version, '2.0.0')
-  assert.equal(planRelease({ current: '0.4.2', commits: [c('feat: a')] }).version, '0.5.0')
-  assert.equal(planRelease({ current: '1.1.0', commits: [c('feat: a', 'dependabot[bot]')] }).release, false)
-  // An explicit bump releases any commits, user-facing or not.
-  assert.deepEqual(planRelease({ current: '1.1.0', commits: [c('docs: a')], bump: 'minor' }), { release: true, reason: 'minor requested, 1 commit', bump: 'minor', version: '1.2.0' })
-  assert.equal(planRelease({ current: '1.1.0', commits: [], bump: 'major' }).release, false)
-  assert.throws(() => planRelease({ current: '1.1.0', commits: [c('fix: a')], bump: 'huge' }), /unknown bump/)
+test('the bump follows what a user would notice', () => {
+  const next = (current, ...messages) => nextVersion(current, suggestedBump(messages.map((message) => ({ author: 'N', message })), { current }))
+  assert.equal(next('1.1.0', 'docs: a', 'fix: b'), '1.1.1')
+  assert.equal(next('1.1.0', 'perf: a'), '1.1.1')
+  assert.equal(next('1.1.0', 'fix: a', 'feat(ui): b'), '1.2.0')
+  assert.equal(next('1.1.0', 'refactor!: drop the old API'), '2.0.0')
+  assert.equal(next('0.4.2', 'feat: a'), '0.5.0')
+  assert.throws(() => nextVersion('1.1.0', 'huge'), /unknown bump/)
 })
 
 test('a pull request title is checked as typed, since a squash merge commits it to main', async () => {
@@ -166,11 +165,34 @@ test('a pull request title is checked as typed, since a squash merge commits it 
   assert.match(bad.stderr, /Pull request title check failed \(a squash merge makes the title the commit message on main/)
   // A leading "#" is part of a title, not a comment to strip.
   assert.match(check('#12 fix the menu').stderr, /"#12 fix the menu": expected/)
-  assert.match(check(`feat: ${'x'.repeat(100)}`).stderr, /keep it to 100/)
-  // The squash merge appends " (#76)": a 97-character title makes a 103-character header.
+  // A long title passes with a warning. The squash merge appends " (#76)": a
+  // 97-character title makes a 103-character header (n8builds-web #60, traybay #47).
   const long = `feat: ${'x'.repeat(91)}`
-  assert.equal(check(long).status, 0)
-  assert.match(check(long, '--pr', '76').stderr, /header is 103 characters; keep it to 100 once the squash merge adds " \(#76\)"/)
-  assert.equal(check(`feat: ${'x'.repeat(88)}`, '--pr', '76').status, 0)
-  assert.equal(check(`feat: ${'x'.repeat(88)} (#76)`, '--pr', '76').status, 0, 'a title that already ends with it gets nothing added')
+  assert.equal(check(long).stderr, '')
+  const warned = check(long, '--pr', '76')
+  assert.equal(warned.status, 0)
+  assert.match(warned.stderr, /warning: the title .*header is 103 characters; 100 or fewer reads better \(counting the " \(#76\)" a squash merge adds\)/)
+  assert.equal(check(`feat: ${'x'.repeat(88)}`, '--pr', '76').stderr, '')
+  assert.equal(check(`feat: ${'x'.repeat(88)} (#76)`, '--pr', '76').stderr, '', 'a title that already ends with it gets nothing added')
+  // Long doesn't excuse a wrong type: "Remove Relink from n8builds.dev" fails at any length.
+  const both = check(`Remove Relink ${'x'.repeat(100)}`, '--pr', '76')
+  assert.equal(both.status, 1)
+  assert.match(both.stderr, /expected "type\(scope\): subject"/)
+})
+
+test('in CI a long commit is an annotation on a green run, and a bad type in the same range still fails it', async () => {
+  const { KIT, attempt, commit, makeRepo, run, tmp } = await import('./helpers.mjs')
+  const { join } = await import('node:path')
+  const repo = makeRepo(tmp('range'))
+  const base = run(repo, 'git', ['rev-parse', 'HEAD']).trim()
+  const check = () => attempt(repo, 'node', [join(KIT, 'template/scripts/release-kit/commit-msg.mjs'), '--range', `${base}..HEAD`], { GITHUB_ACTIONS: 'true' })
+  commit(repo, `fix: 100% ${'x'.repeat(120)}`)
+  const long = check()
+  assert.equal(long.status, 0, long.stderr)
+  assert.match(long.stdout, /^::warning title=Long commit header::[0-9a-f]{7} "fix: 100%25 x+": header is 130 characters/m)
+  commit(repo, 'Added a thing')
+  const bad = check()
+  assert.equal(bad.status, 1)
+  assert.match(bad.stderr, /Commit message check failed[\s\S]*"Added a thing": expected/)
+  assert.doesNotMatch(bad.stderr.split('check failed')[1], /xxx/, 'the long one is not among the failures')
 })
