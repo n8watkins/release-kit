@@ -412,9 +412,9 @@ done.push(`workflows call ${KIT_REPO}@${kitRef}`)
 // The repo's own workflows that call one of the kit's (a ci.yml calling
 // changes.yml, say) move to the same version, as Dependabot's kit update would:
 // otherwise verify flags them after every update that apply makes. Only the version tag changes; a pin to a commit SHA stays.
-if (/^v\d+\.\d+\.\d+$/.test(kitRef) && exists('.github/workflows')) {
+if (/^v\d+\.\d+\.\d+$/.test(kitRef)) {
   const pin = new RegExp(`(${KIT_REPO.replace(/[.]/g, '\\.')}/\\.github/workflows/[\\w.-]+\\.ya?ml)@v\\d+\\.\\d+\\.\\d+\\b`, 'g')
-  for (const name of readdirSync(join(repo, '.github/workflows')).sort()) {
+  for (const name of list('.github/workflows')) {
     const path = `.github/workflows/${name}`
     if (!/\.ya?ml$/.test(name) || ownedByKit(path)) continue
     const text = read(path)
