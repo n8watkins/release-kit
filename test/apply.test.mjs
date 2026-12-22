@@ -389,7 +389,7 @@ test('the dependabot.yml apply writes keeps every dependency current, security u
 test('the dependabot.yml ignores TypeScript major updates by default, and .release.json can add a package or take typescript back', async () => {
   const { makeRepo, tmp, run: quiet } = await import('./helpers.mjs')
   const npmRest = (repo) => dependabotEntries(readFileSync(join(repo, '.github/dependabot.yml'), 'utf8')).find((e) => /package-ecosystem: npm\n/.test(e) && !/multi-ecosystem-group:/.test(e))
-  const ignores = (repo) => [...npmRest(repo).matchAll(/- dependency-name: (\S+)\n {8}update-types: \["version-update:semver-major"\]/g)].map((m) => m[1])
+  const ignores = (repo) => [...npmRest(repo).matchAll(/- dependency-name: "?([^\s"]+)"?\n {8}update-types: \["version-update:semver-major"\]/g)].map((m) => m[1])
 
   const repo = makeRepo(tmp('dependabot-ignore'))
   quiet(KIT, 'node', ['apply.mjs', repo])
@@ -406,14 +406,30 @@ test('the dependabot.yml ignores TypeScript major updates by default, and .relea
   writeFileSync(join(repo, '.release.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8')), dependabot: { ignoreMajors: ['@acme/sdk'] } }))
   assert.match(quiet(KIT, 'node', ['apply.mjs', repo]), /dependabot\.yml/)
   assert.deepEqual(ignores(repo), ['typescript', '@acme/sdk'])
+  // YAML can't start a plain value with @: Dependabot would reject the whole file.
+  assert.match(readFileSync(join(repo, '.github/dependabot.yml'), 'utf8'), /- dependency-name: "@acme\/sdk"\n/)
 
   // Taking typescript back: no ignore, no note, and the other package stays.
   writeFileSync(join(repo, '.release.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8')), dependabot: { ignoreMajors: ['@acme/sdk'], allowMajors: ['typescript'] } }))
   quiet(KIT, 'node', ['apply.mjs', repo])
   assert.deepEqual(ignores(repo), ['@acme/sdk'])
+  const lifted = readFileSync(join(repo, '.github/dependabot.yml'), 'utf8')
+  assert.match(lifted, /# Major updates of @acme\/sdk are ignored/)
+  assert.doesNotMatch(lifted, /TypeScript 7/, 'no reason given for a package that is not ignored')
   writeFileSync(join(repo, '.release.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(repo, '.release.json'), 'utf8')), dependabot: { allowMajors: ['typescript'] } }))
   quiet(KIT, 'node', ['apply.mjs', repo])
   assert.doesNotMatch(readFileSync(join(repo, '.github/dependabot.yml'), 'utf8'), /version-update:semver-major|Major updates of/)
+})
+
+test("apply names an ignore someone added to the kit's dependabot.yml by hand, which it replaces", async () => {
+  const { makeRepo, tmp, run: quiet } = await import('./helpers.mjs')
+  const repo = makeRepo(tmp('dependabot-hand-ignore'))
+  const path = join(repo, '.github/dependabot.yml')
+  quiet(KIT, 'node', ['apply.mjs', repo])
+  writeFileSync(path, readFileSync(path, 'utf8').replace('      - dependency-name: typescript\n', '      - dependency-name: "@types/node"\n        update-types: ["version-update:semver-major"]\n      - dependency-name: typescript\n'))
+  const out = quiet(KIT, 'node', ['apply.mjs', repo])
+  assert.match(out, /dependabot\.yml ignored updates of @types\/node, and this version doesn't: .*"ignoreMajors": \["@types\/node"\]/)
+  assert.doesNotMatch(quiet(KIT, 'node', ['apply.mjs', repo]), /ignored updates of/, 'said once')
 })
 
 test('a .release.json "dependabot" value the kit cannot use is named and the safe default kept', async () => {
