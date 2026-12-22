@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.1 - 2026-12-22
+
+### Fixed
+
+- Write a valid dependabot.yml for scoped packages, and name an ignore that apply drops ([#100](https://github.com/n8watkins/release-kit/pull/100))
+- Apply keeps a repo's .release.json layout, and check names an invalid dependabot.yml ([#101](https://github.com/n8watkins/release-kit/pull/101))
+
 ## 3.0.0 - 2026-12-21
 
 The weekly release train, the rollout bot, and the reusable and vendored install modes are gone. After updating, run npx release-kit apply . in your repo (docs/UPGRADES.md).
