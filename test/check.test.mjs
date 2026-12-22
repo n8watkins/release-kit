@@ -34,8 +34,8 @@ test('apply --check exits 1 and lists a file apply would add, change or remove, 
   rmSync(join(repo, '.github/workflows/security.yml'))
   const autoMerge = join(repo, '.github/workflows/auto-merge.yml')
   writeFileSync(autoMerge, readFileSync(autoMerge, 'utf8').replace('statuses: read', 'statuses: none'))
-  // The retired train's caller, as kit 2.12.1 wrote it.
-  writeFileSync(join(repo, '.github/workflows/release-train.yml'), readFileSync(join(KIT, 'test/fixtures/release-train.yml'), 'utf8'))
+  // The retired train's caller, as an older kit wrote it: its pin is behind this kit's, whatever version this is.
+  writeFileSync(join(repo, '.github/workflows/release-train.yml'), readFileSync(join(KIT, 'test/fixtures/release-train.yml'), 'utf8').replace(/@v[\d.]+/, '@v2.0.0'))
   const before = status(repo)
 
   const result = check(repo)
